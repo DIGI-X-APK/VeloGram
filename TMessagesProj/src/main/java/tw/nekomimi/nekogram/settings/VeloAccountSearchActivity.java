@@ -65,7 +65,15 @@ public class VeloAccountSearchActivity extends BaseFragment {
     }
 
     @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        // Required: BaseFragment only attaches the simple action bar (and its
+        // search field) to the screen when it gets the list it scrolls under.
+        return listView;
+    }
+
+    @Override
     public View createView(Context context) {
+        setHasOwnBackground(true);
         simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
         simpleActionBar.setTitle(LocaleController.getString(R.string.Search));
         simpleActionBar.setActionBarMenuOnItemClick(
