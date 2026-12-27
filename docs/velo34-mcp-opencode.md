@@ -37,6 +37,15 @@ Newer OpenCode (v2 config) puts servers under `mcp.servers.<name>`, uses
 `"protocol": "legacy"` — use that shape if your OpenCode expects it; the
 url/headers/oauth fields are the same.
 
+## Built-in skill
+
+The server injects a complete standard skill (`velogram-mcp-skill`) in three
+standard MCP places, all using the same packaged `velo_skill.md` asset:
+
+- `initialize` -> `instructions` (most agents receive this automatically);
+- `prompts/list` + `prompts/get {name:"velogram-mcp-skill"}`;
+- `resources/list` + `resources/read {uri:"velo://skill/velogram/SKILL.md"}`.
+
 ## Rules the agent can rely on
 
 - Start with `velo_status`, then `list_accounts`.

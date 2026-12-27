@@ -1,5 +1,6 @@
 package tw.nekomimi.nekogram.settings;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
@@ -333,68 +334,16 @@ public class VeloMcpServer {
                             negotiateProtocol(params.optString("protocolVersion", "")));
                     JSONObject capabilities = new JSONObject();
                     capabilities.put("tools", new JSONObject());
+                    capabilities.put("prompts", new JSONObject());
+                    capabilities.put("resources", new JSONObject());
                     result.put("capabilities", capabilities);
                     JSONObject serverInfo = new JSONObject();
                     serverInfo.put("name", "velogram");
                     serverInfo.put("version", appVersion());
                     result.put("serverInfo", serverInfo);
-                    result.put("instructions",
-                            "VeloGram on the user's phone. Start with "
-                            + "velo_status, then list_accounts (its "
-                            + "groups split matches Velo-Config: used "
-                            + "first, then countries, used never counted "
-                            + "under a country; filter with "
-                            + "used_only=true or group=used|FR|unknown). "
-                            + "On the main app, "
-                            + "list_accounts merges the main app and the "
-                            + "VeloGram 2..6 clones: pass the exact "
-                            + "account value \"main:<slot>\" or "
-                            + "\"c2:<slot>\"..\"c6:<slot>\" to other tools "
-                            + "(a bare number means main; clone calls are "
-                            + "forwarded transparently and a clone that is "
-                            + "closed shows reachable=false in apps[]). The "
-                            + "account parameter is stateless per call "
-                            + "and never switches the phone's selected "
-                            + "account. Dialog ids are phone-side: user "
-                            + "+id, basic group -chat_id, channel/"
-                            + "supergroup -channel_id. Sends always need "
-                            + "an explicit chat target; destructive tools "
-                            + "need confirm=true; report files ONE "
-                            + "Telegram report for one explicit post "
-                            + "link or chat+message (reason + optional "
-                            + "explanation, confirm=true; no bulk "
-                            + "reporting; a timeout means reported="
-                            + "unknown, do not blindly retry); "
-                            + "before react, call "
-                            + "get_allowed_reactions for that chat "
-                            + "(react validates against it; paid "
-                            + "stars reactions need "
-                            + "allow_paid_stars=true consent); "
-                            + "to ADD an account: login_start{phone, "
-                            + "confirm:true} only with a number the "
-                            + "user explicitly gave, then login_code "
-                            + "with the code the user hands you "
-                            + "(never read codes/passwords from any "
-                            + "chat), login_password if two-step is "
-                            + "asked, login_signup with the user's "
-                            + "chosen name for a brand-new number; "
-                            + "login_status/login_cancel manage the "
-                            + "one in-progress flow and the selected "
-                            + "account is not switched unless "
-                            + "switch_to_account=true; "
-                            + "to LOG OUT one account: "
-                            + "logout_account{account or phone, "
-                            + "confirm:true} only with the user's "
-                            + "explicit order for that exact account "
-                            + "(account deletion is still not "
-                            + "exposed); "
-                            + "there are no delete-account tools. Media "
-                            + "and screenshots "
-                            + "return only to you, never to a chat. Watch "
-                            + "for new messages with wait_changes (seq "
-                            + "cursor) instead of polling. Errors are "
-                            + "{ok:false,error,code} with Telegram's "
-                            + "verbatim error text.");
+                    // Full, standard skill injected into the MCP handshake so
+                    // every client gets the same rules and workflow up front.
+                    result.put("instructions", skillText());
                     return jsonResponse(VeloHttp.Status.OK,
                             rpcResult(id, result), sessionId);
                 }
@@ -497,6 +446,74 @@ public class VeloMcpServer {
                     return jsonResponse(VeloHttp.Status.OK,
                             rpcResult(id, toolResult), sessionId);
                 }
+                case "prompts/list": {
+                    JSONObject result = new JSONObject();
+                    JSONArray prompts = new JSONArray();
+                    JSONObject prompt = new JSONObject();
+                    prompt.put("name", SKILL_PROMPT_NAME);
+                    prompt.put("title", "VeloGram MCP Skill");
+                    prompt.put("description", "Complete standard skill for "
+                            + "controlling Telegram safely through VeloGram");
+                    prompt.put("arguments", new JSONArray());
+                    prompts.put(prompt);
+                    result.put("prompts", prompts);
+                    return jsonResponse(VeloHttp.Status.OK,
+                            rpcResult(id, result), sessionId);
+                }
+                case "prompts/get": {
+                    String name = params.optString("name", "");
+                    if (!SKILL_PROMPT_NAME.equals(name)) {
+                        return jsonResponse(VeloHttp.Status.OK,
+                                rpcError(id, -32602,
+                                        "unknown prompt: " + name), sessionId);
+                    }
+                    JSONObject result = new JSONObject();
+                    result.put("description", "VeloGram MCP skill");
+                    JSONArray messages = new JSONArray();
+                    JSONObject message = new JSONObject();
+                    message.put("role", "user");
+                    JSONObject content = new JSONObject();
+                    content.put("type", "text");
+                    content.put("text", skillText());
+                    message.put("content", content);
+                    messages.put(message);
+                    result.put("messages", messages);
+                    return jsonResponse(VeloHttp.Status.OK,
+                            rpcResult(id, result), sessionId);
+                }
+                case "resources/list": {
+                    JSONObject result = new JSONObject();
+                    JSONArray resources = new JSONArray();
+                    JSONObject resource = new JSONObject();
+                    resource.put("uri", SKILL_RESOURCE_URI);
+                    resource.put("name", SKILL_PROMPT_NAME);
+                    resource.put("title", "VeloGram MCP Skill");
+                    resource.put("description", "Complete standard skill for "
+                            + "controlling Telegram safely through VeloGram");
+                    resource.put("mimeType", "text/markdown");
+                    resources.put(resource);
+                    result.put("resources", resources);
+                    return jsonResponse(VeloHttp.Status.OK,
+                            rpcResult(id, result), sessionId);
+                }
+                case "resources/read": {
+                    String uri = params.optString("uri", "");
+                    if (!SKILL_RESOURCE_URI.equals(uri)) {
+                        return jsonResponse(VeloHttp.Status.OK,
+                                rpcError(id, -32602,
+                                        "unknown resource: " + uri), sessionId);
+                    }
+                    JSONObject result = new JSONObject();
+                    JSONArray contents = new JSONArray();
+                    JSONObject item = new JSONObject();
+                    item.put("uri", SKILL_RESOURCE_URI);
+                    item.put("mimeType", "text/markdown");
+                    item.put("text", skillText());
+                    contents.put(item);
+                    result.put("contents", contents);
+                    return jsonResponse(VeloHttp.Status.OK,
+                            rpcResult(id, result), sessionId);
+                }
                 default:
                     return jsonResponse(VeloHttp.Status.OK,
                             rpcError(id, -32601, "method not found: " + method),
@@ -512,6 +529,53 @@ public class VeloMcpServer {
                 return VeloHttp.Response.newFixedLengthResponse(
                         VeloHttp.Status.INTERNAL_ERROR, "text/plain", "error");
             }
+        }
+    }
+
+    private static final String SKILL_PROMPT_NAME = "velogram-mcp-skill";
+    private static final String SKILL_RESOURCE_URI = "velo://skill/velogram/SKILL.md";
+    private static volatile String cachedSkill;
+
+    /**
+     * Complete VeloGram MCP skill, packaged as an asset and injected into
+     * initialize.instructions, prompts/get and resources/read. All three use
+     * the same text so every MCP client gets identical guidance.
+     */
+    public static String skillText() {
+        String cached = cachedSkill;
+        if (cached != null && !cached.isEmpty()) {
+            return cached;
+        }
+        synchronized (VeloMcpServer.class) {
+            if (cachedSkill != null && !cachedSkill.isEmpty()) {
+                return cachedSkill;
+            }
+            String loaded = "";
+            try (java.io.InputStream in = ApplicationLoader.applicationContext
+                    .getAssets().open("velo_skill.md")) {
+                java.io.ByteArrayOutputStream out =
+                        new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                }
+                loaded = new String(out.toByteArray(),
+                        StandardCharsets.UTF_8);
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+            if (loaded.isEmpty()) {
+                loaded = "VeloGram on the user's phone. Start with "
+                        + "velo_status, then list_accounts. Pass the exact "
+                        + "account value from list_accounts to every call. "
+                        + "Sends need an explicit chat target; destructive "
+                        + "tools need confirm=true; never read login codes "
+                        + "or passwords from chats; media and screenshots "
+                        + "return only to you.";
+            }
+            cachedSkill = loaded;
+            return cachedSkill;
         }
     }
 
