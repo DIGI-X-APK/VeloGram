@@ -4,6 +4,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.media.MediaMetadataRetriever;
+import android.os.Bundle;
 import android.os.Looper;
 import android.webkit.MimeTypeMap;
 
@@ -34,6 +35,8 @@ import org.telegram.tgnet.tl.TL_account;
 import org.telegram.tgnet.tl.TL_keyboard;
 import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.tgnet.tl.TL_update;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.LaunchActivity;
 
@@ -51,16 +54,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * The Telegram tools Velo-AI can call. Every tool runs against the user's own
- * account through the real controllers (MessagesController, SendMessagesHelper,
- * ConnectionsManager) and returns a short JSON string. A tool never throws:
- * any failure becomes {"ok":false,"error":"..."}.
+ * The Telegram tool engine used by the MCP server. Every tool runs against
+ * the user's own account through the real controllers (MessagesController,
+ * SendMessagesHelper, ConnectionsManager) and returns a short JSON string.
+ * A tool never throws: any failure becomes {"ok":false,"error":"..."}.
  *
  * Destructive tools (delete_messages, delete_chat_history, leave_chat) exist
- * because the user explicitly ordered them. The system prompt is what keeps
- * them safe: they may only run on the user's explicit order in that same
- * message, never on the agent's own initiative. The agent still has no
- * logout tool and never touches the Velo-AI chat itself with them.
+ * because the user explicitly ordered them; they require confirm=true in
+ * MCP mode.
  *
  * velo23: reactions, bot inline buttons, join, complete profile info,
  * stickers/GIFs from Telegram with vision previews, media registry +
@@ -75,7 +76,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * delete/leave/mark_read (verified:false where only dispatch is possible).
  * Paid-stars sends never spend stars without allow_paid_stars consent.
  */
-public class VeloAiTools {
+public class VeloEngine {
 
     // ------------------------------------------------------------------
     // velo26 MCP strict mode: set by the MCP server on its worker thread
@@ -112,7 +113,7 @@ public class VeloAiTools {
 
     private static final String CHAT_ARG =
             "username without @, or numeric chat id, or \"saved\" for Saved Messages, "
-                    + "or \"velo-ai\" for this Velo-AI chat. Omit (or use \"this chat\") "
+                    + "Omit (or use \"this chat\") "
                     + "for the chat the user is currently in";
 
     public static JSONArray toolsArray() {
@@ -202,7 +203,7 @@ public class VeloAiTools {
             tools.put(function("mark_read", "Mark a chat as read.",
                     obj(prop("chat", "string", CHAT_ARG)),
                     arr()));
-            tools.put(function("forward_messages", "Forward real messages from one chat to another (channels/groups too), or into this Velo-AI chat (to_chat \"velo-ai\" copies the content here).",
+            tools.put(function("forward_messages", "Forward real messages from one chat to another (channels/groups too).",
                     obj(prop("from_chat", "string", "source chat: " + CHAT_ARG),
                         prop("to_chat", "string", "destination chat: " + CHAT_ARG),
                         propArray("message_ids", "message ids to forward in the source chat (required)"),
@@ -296,8 +297,8 @@ public class VeloAiTools {
             tools.put(function("view_screenshot", "Capture a FRESH screenshot of the screen right now and look at it yourself (the image is shown to you). With chat, opens that chat first, then captures it. Screenshots are NEVER sent to any Telegram chat (velo26 safety lock).",
                     obj(prop("chat", "string", "optional chat to open before capturing: " + CHAT_ARG)),
                     arr()));
-            tools.put(function("take_screenshot", "Capture a FRESH screenshot of the screen and look at it yourself; it is also shown in this Velo-AI chat. It is NEVER sent to any Telegram chat (velo26 safety lock). With open_chat, opens that chat first, then captures it.",
-                    obj(prop("caption", "string", "optional caption text for the Velo-AI chat copy"),
+            tools.put(function("take_screenshot", "Capture a FRESH screenshot of the screen and look at it yourself. It is NEVER sent to any Telegram chat (velo26 safety lock). With open_chat, opens that chat first, then captures it.",
+                    obj(prop("caption", "string", "optional caption text"),
                         prop("open_chat", "string", "optional chat to open before capturing: " + CHAT_ARG)),
                     arr()));
             tools.put(function("edit_message", "Edit the text of a message the user sent (or a message they can edit).",
@@ -531,12 +532,12 @@ public class VeloAiTools {
                 case "swipe":
                     return swipeTool(args);
                 case "press_back":
-                    return ok(VeloAiUi.pressBack());
+                    return ok(VeloUiControl.pressBack());
                 case "type_text":
-                    return ok(VeloAiUi.typeText(args.getString("text"),
+                    return ok(VeloUiControl.typeText(args.getString("text"),
                             args.optBoolean("clear_first", false)));
                 case "wait_screen":
-                    return ok(VeloAiUi.waitFor(args.optString("text", ""),
+                    return ok(VeloUiControl.waitFor(args.optString("text", ""),
                             args.optInt("timeout_ms", 5000)));
                 case "leave_chat":
                     return leaveChat(args, currentAccount);
@@ -667,9 +668,6 @@ public class VeloAiTools {
     }
 
     private static String chatTitle(int account, long dialogId) {
-        if (VeloAiDialog.isVeloAiDialog(dialogId)) {
-            return "Velo-AI";
-        }
         TLObject obj = MessagesController.getInstance(account).getUserOrChat(dialogId);
         if (obj instanceof TLRPC.User) {
             return userName((TLRPC.User) obj);
@@ -717,10 +715,6 @@ public class VeloAiTools {
         String sourceTitle = "";
         long paidStars;
         boolean monoCanManage;
-
-        boolean isVeloAi() {
-            return VeloAiDialog.isVeloAiDialog(dialogId);
-        }
 
         boolean isChannel() {
             return chat != null && ChatObject.isChannel(chat);
@@ -884,15 +878,6 @@ public class VeloAiTools {
         }
         chat = chat.trim();
         String lower = chat.toLowerCase(Locale.US);
-        if (lower.equals("velo-ai") || lower.equals("velo_ai") || lower.equals("veloai")
-                || lower.equals("this ai chat") || lower.equals("ai chat")) {
-            Resolved r = new Resolved();
-            r.dialogId = VeloAiDialog.VELO_AI_USER_ID;
-            r.title = "Velo-AI";
-            r.type = "bot";
-            r.user = VeloAiDialog.ensureVeloAiUser(account);
-            return r;
-        }
         if (lower.equals("saved") || lower.equals("saved messages")
                 || lower.equals("saved_messages") || lower.equals("me")) {
             Resolved r = new Resolved();
@@ -920,12 +905,6 @@ public class VeloAiTools {
             // velo36: monoforum ids (-(10^12+channel_id)) are preserved;
             // only non-monoforum tt/Bot-API forms are normalized.
             r.dialogId = normalizeDialogId(account, Long.parseLong(chat));
-            if (VeloAiDialog.isVeloAiDialog(r.dialogId)) {
-                r.title = "Velo-AI";
-                r.type = "bot";
-                r.user = VeloAiDialog.ensureVeloAiUser(account);
-                return r;
-            }
             if (controller.getUserOrChat(r.dialogId) == null) {
                 // velo30: not every account keeps all peers in memory.
                 // Load this one from the account's own database or the
@@ -1132,7 +1111,21 @@ public class VeloAiTools {
                                     || System.currentTimeMillis() - tried > 60000) {
                                 WEB_DIALOGS_NETWORK_TRIED.put(account,
                                         System.currentTimeMillis());
-                                controller.loadDialogs(folderId, 0, 100, false);
+                                // loadDialogs mutates UI-thread state and posts
+                                // NotificationCenter.dialogsNeedReload, whose
+                                // observers touch views directly. It must run on
+                                // the main thread, never on this worker thread:
+                                // an off-main post can poison NotificationCenter's
+                                // broadcast counter so every new ChatActivity
+                                // never registers messagesDidLoad and stays on
+                                // the loading spinner forever.
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    try {
+                                        controller.loadDialogs(folderId, 0, 100, false);
+                                    } catch (Throwable e) {
+                                        FileLog.e(e);
+                                    }
+                                });
                                 waitForDialogs(controller, folderId, 9000);
                             }
                         }
@@ -1190,14 +1183,9 @@ public class VeloAiTools {
         boolean ready = ensureDialogsLoaded(account, folderId);
         ArrayList<TLRPC.Dialog> local = new ArrayList<>(
                 MessagesController.getInstance(account).getDialogs(folderId));
-        // velo37: the virtual Velo-AI dialog (4242424242) lives in the
-        // local dialog list but is not a Telegram chat; list_chats /
-        // search_chats must not report it (get_dialogs_page, a server
-        // page, never contains it). Filter once here, the shared
-        // source, so both tools agree.
         for (int i = local.size() - 1; i >= 0; i--) {
             TLRPC.Dialog d = local.get(i);
-            if (d == null || VeloAiDialog.isVeloAiDialog(d.id)) {
+            if (d == null) {
                 local.remove(i);
             }
         }
@@ -1229,8 +1217,7 @@ public class VeloAiTools {
                 if (dialog.id == 0 && dialog.peer != null) {
                     dialog.id = DialogObject.getPeerDialogId(dialog.peer);
                 }
-                if (dialog.id != 0
-                        && !VeloAiDialog.isVeloAiDialog(dialog.id)) {
+                if (dialog.id != 0) {
                     dialogs.add(dialog);
                 }
             }
@@ -1499,7 +1486,7 @@ public class VeloAiTools {
 
     /**
      * Resolves a chat argument, defaulting to the chat the user is in (or was
-     * last in — persisted, so it survives opening Velo-AI from the chat list).
+     * last in — persisted across screens and restarts).
      * "this chat" / "here" / "current" / empty all mean that chat.
      */
     private static Resolved resolveChatOrCurrent(int account, String chat) throws Exception {
@@ -1510,7 +1497,7 @@ public class VeloAiTools {
             if (isMcpMode()) {
                 // velo26 MCP safety lock: never guess a target chat. List
                 // the candidates and let the caller name one explicitly.
-                long did0 = VeloAiController.getInstance().getCurrentChatDialogId();
+                long did0 = VeloRuntime.getInstance().getCurrentChatDialogId();
                 String current = did0 == 0 ? "none open"
                         : "\"" + chatTitle(account, did0) + "\" (id " + did0 + ")";
                 throw new Exception("explicit chat is required for this MCP "
@@ -1519,7 +1506,7 @@ public class VeloAiTools {
                         + "(chat=\"saved\"). Pass chat as an exact username "
                         + "or numeric dialog id.");
             }
-            long did = VeloAiController.getInstance().getCurrentChatDialogId();
+            long did = VeloRuntime.getInstance().getCurrentChatDialogId();
             if (did == 0) {
                 throw new Exception("no chat is currently open and none was named; ask the user which chat");
             }
@@ -1542,24 +1529,142 @@ public class VeloAiTools {
 
     /**
      * Best-effort visible navigation before an action on a chat (velo24):
-     * opens the chat on screen when show-agent-work is on (openChatVisibly
-     * itself no-ops when off). Never fails the action: returns a note for
+     * opens the chat on screen. Never fails the action: returns a note for
      * the tool result when navigation failed, else null.
      */
+
+    /**
+     * Opens a chat visibly on screen for open_chat / screenshot tools:
+     * presents the chat with
+     * no animation and updates the current-chat tracking. The chat must
+     * belong to the currently selected account. Blocking; call from a
+     * worker thread (safe on the UI thread too). Returns null on success,
+     * else an error string.
+     */
+    static String openChatVisibly(int account, long dialogId) {
+        if (dialogId == 0) {
+            return "dialog id is 0";
+        }
+        if (account != UserConfig.selectedAccount) {
+            return "chat is on account " + account + " but account "
+                    + UserConfig.selectedAccount + " is selected; switch_account first";
+        }
+        final AtomicReference<String> error = new AtomicReference<>(null);
+        Runnable open = () -> {
+            try {
+                LaunchActivity activity = LaunchActivity.instance;
+                if (activity == null || activity.isFinishing()) {
+                    error.set("app window is not open");
+                    return;
+                }
+                Bundle args = new Bundle();
+                if (dialogId >= 0) {
+                    args.putLong("user_id", dialogId);
+                } else {
+                    args.putLong("chat_id", -dialogId);
+                }
+                ChatActivity fragment = ChatActivity.of(dialogId);
+                fragment.setCurrentAccount(account);
+                if (!MessagesController.getInstance(account)
+                        .checkCanOpenChat(args, fragment)) {
+                    error.set("this chat cannot be opened (restricted)");
+                    return;
+                }
+                boolean presented = activity.getActionBarLayout().presentFragment(
+                        new INavigationLayout.NavigationParams(fragment)
+                                .setNoAnimation(true));
+                if (!presented) {
+                    error.set("could not open the chat on screen");
+                    return;
+                }
+                VeloRuntime.getInstance().setCurrentChat(account, dialogId);
+            } catch (Throwable e) {
+                FileLog.e(e);
+                error.set("could not open the chat: " + e.getMessage());
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            open.run();
+        } else {
+            CountDownLatch latch = new CountDownLatch(1);
+            AndroidUtilities.runOnUIThread(() -> {
+                try {
+                    open.run();
+                } finally {
+                    latch.countDown();
+                }
+            });
+            try {
+                if (!latch.await(10, TimeUnit.SECONDS)) {
+                    return "opening the chat timed out";
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return "interrupted while opening the chat";
+            }
+        }
+        return error.get();
+    }
+
+    /** True when the top fragment is the ChatActivity for {@code dialogId}. */
+    static boolean isChatVisiblyOpen(long dialogId) {
+        try {
+            BaseFragment top = LaunchActivity.getLastFragmentIncludeMainTabs();
+            return top instanceof ChatActivity
+                    && ((ChatActivity) top).getDialogId() == dialogId;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /**
+     * Opens {@code dialogId} visibly, waits for the screen to settle,
+     * verifies the chat is on top, then captures a FRESH screenshot of it.
+     * Blocking; worker thread.
+     */
+    static File captureAfterNavigation(int account, long dialogId) {
+        String error = openChatVisibly(account, dialogId);
+        if (error != null) {
+            FileLog.e(new Exception("captureAfterNavigation: " + error));
+            return null;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            if (!isChatVisiblyOpen(dialogId)) {
+                return null;
+            }
+        } else {
+            long deadline = System.currentTimeMillis() + 2500;
+            try {
+                Thread.sleep(800);
+                while (!isChatVisiblyOpen(dialogId)
+                        && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(100);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+            if (!isChatVisiblyOpen(dialogId)) {
+                return null;
+            }
+        }
+        return VeloRuntime.getInstance().captureFreshScreenshot();
+    }
+
     private static String maybeOpenVisibly(int account, Resolved r) {
         // velo28: MCP/web data calls never touch the phone screen. The
         // in-app agent (non-MCP mode) keeps the visible-work behaviour.
         if (isMcpMode()) {
             return null;
         }
-        if (r == null || r.isVeloAi() || r.dialogId == 0) {
+        if (r == null || r.dialogId == 0) {
             return null;
         }
         try {
-            if (VeloAiDialog.isChatVisiblyOpen(r.dialogId)) {
+            if (isChatVisiblyOpen(r.dialogId)) {
                 return null;
             }
-            String error = VeloAiDialog.openChatVisibly(account, r.dialogId);
+            String error = openChatVisibly(account, r.dialogId);
             return error == null ? null : "could not open the chat on screen: " + error;
         } catch (Throwable e) {
             return "could not open the chat on screen: " + e.getMessage();
@@ -1704,12 +1809,6 @@ public class VeloAiTools {
         boolean direct = args.optBoolean("direct", false)
                 || r.directRequested;
         String sender = args.optString("sender", "").trim();
-        if (r.isVeloAi()) {
-            if (direct) {
-                throw new Exception("the Velo-AI chat has no direct messages");
-            }
-            return r;
-        }
         if (r.chat != null && r.chat.monoforum) {
             // Already the monoforum dialog itself.
             r.direct = true;
@@ -2052,7 +2151,7 @@ public class VeloAiTools {
     }
 
     /** processUpdates mutates shared state; run it on the stage queue. */
-    private static void processUpdatesAsync(int account, TLRPC.Updates updates) {
+    public static void processUpdatesAsync(int account, TLRPC.Updates updates) {
         if (updates == null) {
             return;
         }
@@ -2096,7 +2195,7 @@ public class VeloAiTools {
     private static ArrayList<TLRPC.Message> fetchMessages(int account, Resolved r,
                                                           ArrayList<Integer> ids) {
         ArrayList<TLRPC.Message> out = new ArrayList<>();
-        if (ids == null || ids.isEmpty() || r.isVeloAi()) {
+        if (ids == null || ids.isEmpty()) {
             return out;
         }
         TLObject req;
@@ -2139,12 +2238,12 @@ public class VeloAiTools {
             o.put("kind", "photo");
         } else if (media.document != null) {
             TLRPC.Document doc = media.document;
-            o.put("kind", VeloAiMedia.kindOfDocument(doc));
-            String desc = VeloAiMedia.describeDocument(doc);
+            o.put("kind", VeloMediaStore.kindOfDocument(doc));
+            String desc = VeloMediaStore.describeDocument(doc);
             if (!desc.isEmpty()) {
                 o.put("description", desc);
             }
-            int duration = VeloAiMedia.durationOf(doc);
+            int duration = VeloMediaStore.durationOf(doc);
             if (duration > 0) {
                 o.put("duration_seconds", duration);
             }
@@ -2663,9 +2762,6 @@ public class VeloAiTools {
 
     private static String readMessages(JSONObject args, int account) throws Exception {
         Resolved base = resolveChatOrCurrent(account, args.optString("chat", ""));
-        if (base.isVeloAi()) {
-            return error("this is the Velo-AI chat itself; its messages are already in your context");
-        }
         Resolved r = resolveDirectTarget(account, base, args);
         String navNote = maybeOpenVisibly(account, r);
         int limit = Math.max(1, Math.min(100, args.optInt("limit", 20)));
@@ -2827,13 +2923,13 @@ public class VeloAiTools {
                 data.put("channel_id", -r.sourceChannelId);
             }
         }
-        if (VeloAiDialog.isChatVisiblyOpen(r.dialogId)) {
+        if (isChatVisiblyOpen(r.dialogId)) {
             data.put("opened", true);
             data.put("already_open", true);
             data.put("screen_state", "chat_open");
             return ok(data);
         }
-        if (!VeloAiConfig.isShowAgentWork()) {
+        if (!VeloMcpConfig.isShowAgentWork()) {
             // Honest structured no-op: never claim navigation happened.
             data.put("opened", false);
             data.put("screen_state", "show_agent_work_off");
@@ -2843,11 +2939,11 @@ public class VeloAiTools {
                     + "work without opening it");
             return ok(data);
         }
-        String error = VeloAiDialog.openChatVisibly(account, r.dialogId);
+        String error = openChatVisibly(account, r.dialogId);
         if (error != null) {
             return error(error);
         }
-        boolean opened = VeloAiDialog.isChatVisiblyOpen(r.dialogId);
+        boolean opened = isChatVisiblyOpen(r.dialogId);
         data.put("opened", opened);
         data.put("screen_state", opened ? "chat_open" : "not_confirmed");
         if (!opened) {
@@ -2864,27 +2960,6 @@ public class VeloAiTools {
             return error("text is empty");
         }
         int replyToId = args.optInt("reply_to", 0);
-        if (base.isVeloAi()) {
-            boolean replyFound = replyToId != 0
-                    && VeloAiDialog.findLocalMessage(account, replyToId) != null;
-            int localId = VeloAiDialog.appendLocalMessage(
-                    account, text, false, replyFound ? replyToId : 0);
-            if (localId == 0) {
-                return error("could not write into the Velo-AI chat");
-            }
-            JSONObject data = new JSONObject();
-            data.put("sent", true);
-            data.put("chat", "Velo-AI");
-            data.put("message_id", localId);
-            data.put("verified", true);
-            if (replyFound) {
-                data.put("reply_to", replyToId);
-            } else if (replyToId != 0) {
-                data.put("reply_to_note", "message " + replyToId
-                        + " was not found in the Velo-AI chat; sent without a quote");
-            }
-            return ok(data);
-        }
         Resolved r = resolveDirectTarget(account, base, args);
         String paidError = paidStarsConsentError(r, args);
         if (paidError != null) {
@@ -2962,9 +3037,6 @@ public class VeloAiTools {
         TLRPC.messages_Messages messages;
         if (inChat) {
             r = resolveChatOrCurrent(account, args.optString("chat", ""));
-            if (r.isVeloAi()) {
-                return error("cannot search the Velo-AI chat on the server; it is local only");
-            }
             r = resolveDirectTarget(account, r, args);
             TLRPC.TL_messages_search req = new TLRPC.TL_messages_search();
             req.q = query;
@@ -3326,15 +3398,15 @@ public class VeloAiTools {
     }
 
     private static String getCurrentChat(int account) throws Exception {
-        long did = VeloAiController.getInstance().getCurrentChatDialogId();
+        long did = VeloRuntime.getInstance().getCurrentChatDialogId();
         if (did == 0) {
             return error("no chat is currently open and no last chat is remembered");
         }
         JSONObject data = new JSONObject();
         data.put("id", did);
-        data.put("title", VeloAiController.getInstance().getCurrentChatTitle());
-        data.put("type", VeloAiController.getInstance().getCurrentChatType());
-        data.put("currently_open", VeloAiController.getInstance().isCurrentChatOpen());
+        data.put("title", VeloRuntime.getInstance().getCurrentChatTitle());
+        data.put("type", VeloRuntime.getInstance().getCurrentChatType());
+        data.put("currently_open", VeloRuntime.getInstance().isCurrentChatOpen());
         return ok(data);
     }
 
@@ -3384,10 +3456,6 @@ public class VeloAiTools {
         data.put("title", r.title);
         data.put("type", r.type);
         MessagesController controller = MessagesController.getInstance(account);
-        if (r.isVeloAi()) {
-            data.put("note", "Velo-AI itself (local-only assistant chat)");
-            return ok(data);
-        }
         if (r.user != null) {
             TLRPC.User user = r.user;
             data.put("first_name", user.first_name == null ? "" : user.first_name);
@@ -3900,7 +3968,7 @@ public class VeloAiTools {
             square = Bitmap.createScaledBitmap(square, 800, 800, true);
         }
         File temp = new File(ApplicationLoader.applicationContext.getCacheDir(),
-                "velo_ai_avatar_" + System.currentTimeMillis() + ".jpg");
+                "velo_avatar_" + System.currentTimeMillis() + ".jpg");
         try (FileOutputStream out = new FileOutputStream(temp)) {
             square.compress(Bitmap.CompressFormat.JPEG, 88, out);
         }
@@ -4106,12 +4174,6 @@ public class VeloAiTools {
 
     private static String markRead(JSONObject args, int account) throws Exception {
         Resolved r = resolveChatOrCurrent(account, args.optString("chat", ""));
-        if (r.isVeloAi()) {
-            JSONObject data = new JSONObject();
-            data.put("read", true);
-            data.put("verified", true);
-            return ok(data);
-        }
         TLRPC.Dialog dialog = MessagesController.getInstance(account).getDialog(r.dialogId);
         int top = dialog == null ? 0 : dialog.top_message;
         // Raw read-history request so the result is server-verified, then
@@ -4168,40 +4230,8 @@ public class VeloAiTools {
         if (ids.isEmpty()) {
             return error("message_ids is empty");
         }
-        if (from.isVeloAi()) {
-            return error("messages in the Velo-AI chat only exist on this phone; "
-                    + "use forward_media with the media_id instead");
-        }
         boolean dropAuthor = args.optBoolean("drop_author", false);
         boolean hideCaption = args.optBoolean("hide_caption", false);
-        if (toBase.isVeloAi()) {
-            String navNote = maybeOpenVisibly(account, from);
-            // Copy the content into the local Velo-AI chat so the user sees it,
-            // keeping or hiding attribution exactly as asked.
-            ArrayList<TLRPC.Message> fetched = fetchMessages(account, from, ids);
-            if (fetched.isEmpty()) {
-                return error("could not fetch those messages from " + from.title);
-            }
-            ArrayList<MessageObject> objects = new ArrayList<>();
-            for (TLRPC.Message m : fetched) {
-                objects.add(new MessageObject(account, m, false, false));
-            }
-            int copied = VeloAiDialog.handleForwardInto(
-                    account, objects, false, dropAuthor, hideCaption);
-            if (copied == 0) {
-                return error("nothing was copied into the Velo-AI chat");
-            }
-            JSONObject data = new JSONObject();
-            data.put("forwarded", copied);
-            data.put("requested", ids.size());
-            data.put("from", from.title);
-            data.put("to", "Velo-AI");
-            data.put("attribution", dropAuthor ? "hidden" : "kept");
-            data.put("hide_caption", hideCaption);
-            data.put("verified", true);
-            putNavNote(data, navNote);
-            return ok(data);
-        }
         Resolved to = resolveDirectTarget(account, toBase, args);
         String paidError = paidStarsConsentError(to, args);
         if (paidError != null) {
@@ -4269,8 +4299,8 @@ public class VeloAiTools {
      */
     private static String forwardMedia(JSONObject args, int account) throws Exception {
         String mediaId = args.optString("media_id", "").trim();
-        VeloAiMedia.Item item = mediaId.isEmpty()
-                ? VeloAiMedia.latest() : VeloAiMedia.get(mediaId);
+        VeloMediaStore.Item item = mediaId.isEmpty()
+                ? VeloMediaStore.latest() : VeloMediaStore.get(mediaId);
         if (item == null) {
             return error(mediaId.isEmpty()
                     ? "no media registered yet; ask the user to send the media here first"
@@ -4280,21 +4310,6 @@ public class VeloAiTools {
         boolean dropAuthor = args.optBoolean("drop_author", false);
         String caption = args.optBoolean("hide_caption", false) ? ""
                 : args.has("caption") ? args.optString("caption", "") : item.caption;
-        if (toBase.isVeloAi()) {
-            Resolved to = toBase;
-            boolean done = appendItemToVeloChat(account, item, caption);
-            if (!done) {
-                return error("could not put media " + item.id + " into the Velo-AI chat");
-            }
-            JSONObject data = new JSONObject();
-            data.put("forwarded", 1);
-            data.put("requested", 1);
-            data.put("media_id", item.id);
-            data.put("to", "Velo-AI");
-            data.put("attribution", dropAuthor ? "hidden" : "kept");
-            data.put("verified", true);
-            return ok(data);
-        }
         Resolved to = resolveDirectTarget(account, toBase, args);
         String paidError = paidStarsConsentError(to, args);
         if (paidError != null) {
@@ -4364,36 +4379,11 @@ public class VeloAiTools {
         return ok(data);
     }
 
-    private static boolean appendItemToVeloChat(int account, VeloAiMedia.Item item,
-                                                String caption) {
-        if (item.document != null) {
-            return VeloAiDialog.appendLocalDocument(
-                    account, item.document, caption, false) != 0;
-        }
-        if (item.photo != null) {
-            TLRPC.TL_messageMediaPhoto media = new TLRPC.TL_messageMediaPhoto();
-            media.flags |= 3;
-            media.photo = item.photo;
-            return VeloAiDialog.appendLocalMediaMessage(account, media, caption, null,
-                    false, 0, item.path) != 0;
-        }
-        if (item.path != null && new File(item.path).isFile()) {
-            if ("photo".equals(item.kind)) {
-                return VeloAiDialog.appendLocalPhotoFile(account,
-                        new File(item.path), caption, false);
-            }
-            return VeloAiDialog.appendLocalMessage(account,
-                    "[" + item.kind + " " + item.description + "] "
-                            + (caption == null ? "" : caption), false) != 0;
-        }
-        return false;
-    }
-
     /**
      * Sends a media item to Saved Messages with a raw sendMedia request and
      * returns the new message id (0 on failure).
      */
-    private static int sendItemToSaved(int account, VeloAiMedia.Item item, String caption) {
+    private static int sendItemToSaved(int account, VeloMediaStore.Item item, String caption) {
         try {
             TLRPC.InputMedia media = inputMediaForItem(account, item);
             if (media == null) {
@@ -4453,7 +4443,7 @@ public class VeloAiTools {
     }
 
     /** Builds the InputMedia for a registered item (uploading local files). */
-    private static TLRPC.InputMedia inputMediaForItem(int account, VeloAiMedia.Item item) {
+    private static TLRPC.InputMedia inputMediaForItem(int account, VeloMediaStore.Item item) {
         if (item.document != null && item.document.id != 0) {
             TLRPC.TL_inputMediaDocument media = new TLRPC.TL_inputMediaDocument();
             TLRPC.TL_inputDocument doc = new TLRPC.TL_inputDocument();
@@ -4523,18 +4513,6 @@ public class VeloAiTools {
             return error("not a readable image: " + file.getAbsolutePath());
         }
         String caption = args.optString("caption", "");
-        if (base.isVeloAi()) {
-            boolean done = VeloAiDialog.appendLocalPhotoFile(
-                    account, file, caption, false, args.optInt("reply_to", 0));
-            if (!done) {
-                return error("could not put the photo into the Velo-AI chat");
-            }
-            JSONObject data = new JSONObject();
-            data.put("sent", true);
-            data.put("chat", "Velo-AI");
-            data.put("verified", true);
-            return ok(data);
-        }
         Resolved r = resolveDirectTarget(account, base, args);
         String paidError = paidStarsConsentError(r, args);
         if (paidError != null) {
@@ -4576,22 +4554,6 @@ public class VeloAiTools {
         }
         String mime = mimeForFile(file);
         String caption = args.optString("caption", "");
-        if (base.isVeloAi()) {
-            VeloAiMedia.Item item = VeloAiMedia.register("file", file.getName(),
-                    file.getAbsolutePath(), null, null, caption);
-            int localId = VeloAiDialog.appendLocalMessage(account,
-                    "[file " + file.getName() + " (" + item.id + ")] " + caption,
-                    false, args.optInt("reply_to", 0));
-            if (localId == 0) {
-                return error("could not put the file into the Velo-AI chat");
-            }
-            JSONObject data = new JSONObject();
-            data.put("sent", true);
-            data.put("chat", "Velo-AI");
-            data.put("message_id", localId);
-            data.put("verified", true);
-            return ok(data);
-        }
         Resolved r = resolveDirectTarget(account, base, args);
         String paidError = paidStarsConsentError(r, args);
         if (paidError != null) {
@@ -4649,14 +4611,14 @@ public class VeloAiTools {
                                                            ArrayList<TLRPC.Document> documents,
                                                            int limit) throws Exception {
         JSONArray list = new JSONArray();
-        ArrayList<VeloAiMedia.Item> registered = new ArrayList<>();
+        ArrayList<VeloMediaStore.Item> registered = new ArrayList<>();
         for (TLRPC.Document document : documents) {
             if (registered.size() >= limit || document == null || document.id == 0) {
                 continue;
             }
-            String kind = VeloAiMedia.kindOfDocument(document);
-            VeloAiMedia.Item item = VeloAiMedia.register(kind,
-                    VeloAiMedia.describeDocument(document), null, document, null, "");
+            String kind = VeloMediaStore.kindOfDocument(document);
+            VeloMediaStore.Item item = VeloMediaStore.register(kind,
+                    VeloMediaStore.describeDocument(document), null, document, null, "");
             registered.add(item);
             JSONObject o = new JSONObject();
             o.put("media_id", item.id);
@@ -4672,7 +4634,7 @@ public class VeloAiTools {
             list.put(o);
         }
         // Kick off all downloads first so they run in parallel.
-        for (VeloAiMedia.Item item : registered) {
+        for (VeloMediaStore.Item item : registered) {
             if (thumbFile(account, item.document) == null) {
                 requestThumbDownload(account, item.document);
                 // No usable thumb at all: for GIF/video, download the
@@ -4696,7 +4658,7 @@ public class VeloAiTools {
         // honestly instead of holding the whole call hostage.
         long overallDeadline = System.currentTimeMillis() + 6000;
         for (int i = 0; i < registered.size(); i++) {
-            VeloAiMedia.Item item = registered.get(i);
+            VeloMediaStore.Item item = registered.get(i);
             File preview = thumbFile(account, item.document);
             String source = preview != null ? "thumb" : null;
             if (preview == null) {
@@ -4743,7 +4705,7 @@ public class VeloAiTools {
                 source = null;
             }
             boolean hasPreview = preview != null;
-            VeloAiController.getInstance().queuePendingImage(
+            VeloRuntime.getInstance().queuePendingImage(
                     hasPreview ? preview : placeholderPreviewFile(),
                     item.id + " (" + item.kind
                             + (hasPreview ? "" : ", NO preview - gray placeholder")
@@ -4809,7 +4771,7 @@ public class VeloAiTools {
             if (bitmap == null) {
                 return null;
             }
-            return writePreviewJpeg(bitmap, "velo_ai_stripped_" + document.id + ".jpg");
+            return writePreviewJpeg(bitmap, "velo_stripped_" + document.id + ".jpg");
         } catch (Throwable e) {
             return null;
         }
@@ -4821,7 +4783,7 @@ public class VeloAiTools {
      * Returns null when the document is not downloaded or not decodable
      * (e.g. animated .tgs stickers) — caller reports preview:false.
      */
-    private static File documentPreviewFile(int account, VeloAiMedia.Item item) {
+    private static File documentPreviewFile(int account, VeloMediaStore.Item item) {
         try {
             TLRPC.Document document = item.document;
             if (document == null) {
@@ -4839,7 +4801,7 @@ public class VeloAiTools {
                     return null;
                 }
                 return writePreviewJpeg(bitmap,
-                        "velo_ai_frame_" + document.id + ".jpg");
+                        "velo_frame_" + document.id + ".jpg");
             }
             if (mime.startsWith("video/") || "video".equals(item.kind)) {
                 MediaMetadataRetriever retriever = new MediaMetadataRetriever();
@@ -4851,7 +4813,7 @@ public class VeloAiTools {
                         return null;
                     }
                     return writePreviewJpeg(bitmap,
-                            "velo_ai_frame_" + document.id + ".jpg");
+                            "velo_frame_" + document.id + ".jpg");
                 } finally {
                     try {
                         retriever.release();
@@ -4903,7 +4865,7 @@ public class VeloAiTools {
     private static File placeholderPreviewFile() {
         try {
             File file = new File(ApplicationLoader.applicationContext.getCacheDir(),
-                    "velo_ai_no_preview.jpg");
+                    "velo_no_preview.jpg");
             if (!file.isFile() || file.length() == 0) {
                 Bitmap bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
                 bitmap.eraseColor(0xFF808080);
@@ -4994,7 +4956,7 @@ public class VeloAiTools {
      * document has no stickerset. Also records it on the media item.
      */
     public static JSONObject stickerPackJson(int account,
-            TLRPC.Document document, VeloAiMedia.Item item) {
+            TLRPC.Document document, VeloMediaStore.Item item) {
         try {
             if (document == null || document.attributes == null) {
                 return null;
@@ -5042,7 +5004,7 @@ public class VeloAiTools {
             pack.put("count", count);
             pack.put("index", index);
             if (item != null) {
-                VeloAiMedia.setPackInfo(item, packId, title, shortName, index);
+                VeloMediaStore.setPackInfo(item, packId, title, shortName, index);
             }
             return pack;
         } catch (Throwable e) {
@@ -5117,16 +5079,16 @@ public class VeloAiTools {
                     if (stickers.length() >= limitStickers) {
                         break;
                     }
-                    VeloAiMedia.Item item = VeloAiMedia.register("sticker",
-                            VeloAiMedia.describeDocument(document), null,
+                    VeloMediaStore.Item item = VeloMediaStore.register("sticker",
+                            VeloMediaStore.describeDocument(document), null,
                             document, null, "");
-                    VeloAiMedia.setPackInfo(item, setInfo.id,
+                    VeloMediaStore.setPackInfo(item, setInfo.id,
                             setInfo.title, setInfo.short_name, index);
                     JSONObject o = new JSONObject();
                     o.put("media_id", item.id);
                     o.put("document_id", document.id);
                     o.put("pack_index", index);
-                    o.put("alt", VeloAiMedia.describeDocument(document));
+                    o.put("alt", VeloMediaStore.describeDocument(document));
                     stickers.put(o);
                     index++;
                 }
@@ -5316,25 +5278,13 @@ public class VeloAiTools {
     private static String sendStickerOrGif(JSONObject args, int account,
                                            boolean sticker) throws Exception {
         String mediaId = args.optString("media_id", "").trim();
-        VeloAiMedia.Item item = mediaId.isEmpty()
-                ? VeloAiMedia.latest() : VeloAiMedia.get(mediaId);
+        VeloMediaStore.Item item = mediaId.isEmpty()
+                ? VeloMediaStore.latest() : VeloMediaStore.get(mediaId);
         if (item == null) {
             return error("media " + mediaId + " not found; list stickers/GIFs first");
         }
         Resolved base = resolveChatOrCurrent(account, args.optString("chat", ""));
         String caption = args.optString("caption", "");
-        if (base.isVeloAi()) {
-            boolean done = appendItemToVeloChat(account, item, caption);
-            if (!done) {
-                return error("could not put media " + item.id + " into the Velo-AI chat");
-            }
-            JSONObject data = new JSONObject();
-            data.put("sent", true);
-            data.put("media_id", item.id);
-            data.put("chat", "Velo-AI");
-            data.put("verified", true);
-            return ok(data);
-        }
         Resolved r = resolveDirectTarget(account, base, args);
         String paidError = paidStarsConsentError(r, args);
         if (paidError != null) {
@@ -5491,17 +5441,13 @@ public class VeloAiTools {
         }
     }
 
-    /** Resolves chat + direct target; Velo-AI is never a target. */
+    /** Resolves chat + direct target. */
     private static Resolved resolveReactionChat(int account,
                                                 JSONObject args)
             throws Exception {
         Resolved base = resolveChatOrCurrent(account,
                 args.optString("chat", ""));
         Resolved r = resolveDirectTarget(account, base, args);
-        if (r.isVeloAi()) {
-            throw new Exception("reactions in the Velo-AI chat "
-                    + "itself are not possible (it is local only)");
-        }
         if (r.inputPeer == null) {
             r.inputPeer = MessagesController.getInstance(account)
                     .getInputPeer(r.dialogId);
@@ -6569,9 +6515,6 @@ public class VeloAiTools {
 
     private static String pressButton(JSONObject args, int account) throws Exception {
         Resolved r = resolveChatOrCurrent(account, args.optString("chat", ""));
-        if (r.isVeloAi()) {
-            return error("buttons in the Velo-AI chat itself cannot be pressed (local only)");
-        }
         int messageId = args.optInt("message_id", 0);
         if (messageId == 0) {
             return error("message_id is missing");
@@ -6958,9 +6901,9 @@ public class VeloAiTools {
             throws Exception {
         if (chatArg != null && !chatArg.trim().isEmpty()) {
             Resolved r = resolveChatOrCurrent(account, chatArg);
-            return VeloAiDialog.captureAfterNavigation(account, r.dialogId);
+            return captureAfterNavigation(account, r.dialogId);
         }
-        return VeloAiController.getInstance().captureFreshScreenshot();
+        return VeloRuntime.getInstance().captureFreshScreenshot();
     }
 
     private static String viewScreenshot(JSONObject args, int account) throws Exception {
@@ -6969,7 +6912,7 @@ public class VeloAiTools {
             return error("could not capture the screen (protected screen, "
                     + "navigation failed, or app window not open)");
         }
-        VeloAiController.getInstance().queuePendingImage(shot, "screenshot");
+        VeloRuntime.getInstance().queuePendingImage(shot, "screenshot");
         JSONObject data = new JSONObject();
         data.put("screenshot", true);
         data.put("note", "the fresh screenshot image is attached below; look at it");
@@ -6979,16 +6922,16 @@ public class VeloAiTools {
         if (args.has("send_to") && !args.optString("send_to", "").isEmpty()) {
             data.put("send_to_ignored", true);
             data.put("send_to_note", "screenshots are never sent to Telegram "
-                    + "chats; the image went only to the caller/Velo-AI");
+                    + "chats; the image went only to the caller");
         }
         return ok(data);
     }
 
     /**
-     * velo26: take_screenshot no longer sends the capture to any real chat.
-     * The fresh screenshot goes only to the Velo-AI chat (as a local photo)
-     * and to the model's vision queue. The MCP server uses
-     * {@link #captureScreenshotOnly} and returns the image to its caller.
+     * velo26: take_screenshot never sends the capture to any real chat.
+     * The fresh screenshot goes only to the model's vision queue. The MCP
+     * server uses {@link #captureScreenshotOnly} and returns the image to
+     * its caller.
      */
     private static String takeScreenshot(JSONObject args, int account) throws Exception {
         File shot = captureFreshForChat(account, args.optString("open_chat", ""));
@@ -6996,13 +6939,9 @@ public class VeloAiTools {
             return error("could not capture the screen (protected screen, "
                     + "navigation failed, or app window not open)");
         }
-        VeloAiController.getInstance().queuePendingImage(shot, "screenshot");
-        boolean shown = VeloAiDialog.appendLocalPhotoFile(account, shot,
-                args.optString("caption", ""), false);
+        VeloRuntime.getInstance().queuePendingImage(shot, "screenshot");
         JSONObject data = new JSONObject();
         data.put("screenshot", true);
-        data.put("delivered_to", "Velo-AI chat only");
-        data.put("shown_in_velo_ai_chat", shown);
         data.put("note", "the fresh screenshot image is attached below; look "
                 + "at it. Nothing was sent to any Telegram chat.");
         return ok(data);
@@ -7031,17 +6970,6 @@ public class VeloAiTools {
     /** Sends a local photo file, server-verified for real chats. */
     private static String sendPhotoFile(int account, Resolved r, File file,
                                         String caption) throws Exception {
-        if (r.isVeloAi()) {
-            boolean done = VeloAiDialog.appendLocalPhotoFile(account, file, caption, false);
-            if (!done) {
-                return error("could not put the screenshot into the Velo-AI chat");
-            }
-            JSONObject data = new JSONObject();
-            data.put("sent", true);
-            data.put("chat", "Velo-AI");
-            data.put("verified", true);
-            return ok(data);
-        }
         String navNote = maybeOpenVisibly(account, r);
         TLRPC.InputFile uploaded = uploadFileSync(account, file.getAbsolutePath());
         if (uploaded == null) {
@@ -7066,9 +6994,6 @@ public class VeloAiTools {
 
     private static String editMessage(JSONObject args, int account) throws Exception {
         Resolved r = resolveChatOrCurrent(account, args.optString("chat", ""));
-        if (r.isVeloAi()) {
-            return error("cannot edit messages in the Velo-AI chat itself");
-        }
         int messageId = args.optInt("message_id", 0);
         if (messageId == 0) {
             return error("message_id is missing");
@@ -7109,9 +7034,6 @@ public class VeloAiTools {
             return error(confirmRequiredError("delete_messages"));
         }
         Resolved r = resolveChatOrCurrent(account, args.optString("chat", ""));
-        if (r.isVeloAi()) {
-            return error("cannot delete messages in the Velo-AI chat itself");
-        }
         ArrayList<Integer> list = idsFromArgs(args);
         if (list.isEmpty()) {
             return error("message_ids is empty");
@@ -7163,9 +7085,6 @@ public class VeloAiTools {
             return error(confirmRequiredError("delete_chat_history"));
         }
         Resolved r = resolveChatOrCurrent(account, args.optString("chat", ""));
-        if (r.isVeloAi()) {
-            return error("cannot delete the Velo-AI chat itself");
-        }
         boolean revoke = args.optBoolean("revoke", false);
         String navNote = maybeOpenVisibly(account, r);
         final long did = r.dialogId;
@@ -7199,9 +7118,6 @@ public class VeloAiTools {
             return error(confirmRequiredError("leave_chat"));
         }
         Resolved r = resolveChatOrCurrent(account, args.optString("chat", ""));
-        if (r.isVeloAi()) {
-            return error("cannot leave the Velo-AI chat itself");
-        }
         if (r.chat == null || "user".equals(r.type) || "bot".equals(r.type)
                 || "saved".equals(r.type)) {
             return error("cannot leave a private chat");
@@ -7268,9 +7184,6 @@ public class VeloAiTools {
     private static String setDialogPin(JSONObject args, int account)
             throws Exception {
         Resolved r = resolveChatOrCurrent(account, args.optString("chat", ""));
-        if (r.isVeloAi()) {
-            return error("cannot pin the Velo-AI chat itself");
-        }
         boolean pinned = args.optBoolean("pinned", true);
         boolean requested = MessagesController.getInstance(account)
                 .pinDialog(r.dialogId, pinned, null, -1);
@@ -7294,9 +7207,6 @@ public class VeloAiTools {
     private static String setDialogMute(JSONObject args, int account)
             throws Exception {
         Resolved r = resolveChatOrCurrent(account, args.optString("chat", ""));
-        if (r.isVeloAi()) {
-            return error("cannot mute the Velo-AI chat itself");
-        }
         boolean muted = args.optBoolean("muted", true);
         NotificationsController.getInstance(account)
                 .setDialogNotificationsSettings(r.dialogId, 0,
@@ -7315,9 +7225,6 @@ public class VeloAiTools {
     private static String setDialogArchive(JSONObject args, int account)
             throws Exception {
         Resolved r = resolveChatOrCurrent(account, args.optString("chat", ""));
-        if (r.isVeloAi()) {
-            return error("cannot archive the Velo-AI chat itself");
-        }
         boolean archived = args.optBoolean("archived", true);
         int folder = archived ? 1 : 0;
         MessagesController.getInstance(account)
@@ -7349,9 +7256,6 @@ public class VeloAiTools {
                     : "unblock_user"));
         }
         Resolved r = resolveChatOrCurrent(account, args.optString("chat", ""));
-        if (r.isVeloAi()) {
-            return error("cannot block the Velo-AI chat itself");
-        }
         if (r.user == null) {
             return error("block/unblock only works on a user (private chat)");
         }
@@ -7399,7 +7303,7 @@ public class VeloAiTools {
 
     private static String dumpScreenTool(JSONObject args) throws Exception {
         JSONObject data = new JSONObject();
-        data.put("screen", VeloAiUi.dumpScreen(args.optInt("max_elements", 0)));
+        data.put("screen", VeloUiControl.dumpScreen(args.optInt("max_elements", 0)));
         data.put("note", "tap/long_press by text or by element index i; "
                 + "bounds are screen pixels [left,top,right,bottom]");
         return ok(data);
@@ -7437,16 +7341,16 @@ public class VeloAiTools {
                     + "that exact action, then retry with "
                     + "allow_destructive=true");
         }
-        // velo26: VeloAiUi.tap now also blocks destructive elements tapped
+        // velo26: VeloUiControl.tap now also blocks destructive elements tapped
         // by index or by coordinates BEFORE dispatch (it throws, which
         // execute() turns into an error result). No tap happens first.
-        JSONObject result = VeloAiUi.tap(text, index, x, y, longPress,
+        JSONObject result = VeloUiControl.tap(text, index, x, y, longPress,
                 allowDestructive);
         return ok(result);
     }
 
     private static String swipeTool(JSONObject args) throws Exception {
-        JSONObject result = VeloAiUi.swipe(
+        JSONObject result = VeloUiControl.swipe(
                 args.has("x1") ? args.optInt("x1", -1) : -1,
                 args.has("y1") ? args.optInt("y1", -1) : -1,
                 args.has("x2") ? args.optInt("x2", -1) : -1,
@@ -7501,7 +7405,7 @@ public class VeloAiTools {
     private static String getMembers(JSONObject args, int account)
             throws Exception {
         Resolved r = resolveChatOrCurrent(account, args.optString("chat", ""));
-        if (r.isVeloAi() || r.chat == null) {
+        if (r.chat == null) {
             return error("get_members needs a group, supergroup or channel");
         }
         String filter = args.optString("filter", "admins").trim()

@@ -378,7 +378,7 @@ public class VeloWebApi {
         // velo30: load the peer from this account's own storage/network
         // first; the old code only looked at the phone's current screen
         // memory, which made every other account's avatars 404.
-        TLObject object = VeloAiTools.ensurePeer(account, id);
+        TLObject object = VeloEngine.ensurePeer(account, id);
         String username = null;
         TLRPC.FileLocation location = null;
         if (object instanceof TLRPC.User) {
@@ -488,7 +488,7 @@ public class VeloWebApi {
             return errorResponse(VeloHttp.Status.BAD_REQUEST,
                     "account, chat and message_id are required");
         }
-        TLRPC.Message message = VeloAiTools.loadMessageForWeb(
+        TLRPC.Message message = VeloEngine.loadMessageForWeb(
                 account, chatId, messageId);
         if (message == null) {
             return errorResponse(VeloHttp.Status.NOT_FOUND, "not_found",

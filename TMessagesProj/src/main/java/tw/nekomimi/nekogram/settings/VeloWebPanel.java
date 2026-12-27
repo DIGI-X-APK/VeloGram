@@ -6,10 +6,8 @@ import android.net.Uri;
 import android.widget.Toast;
 
 import org.json.JSONObject;
-import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
-import org.telegram.messenger.UserConfig;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -17,9 +15,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.TimeUnit;
 
 
 /**
@@ -27,8 +23,8 @@ import java.util.concurrent.TimeUnit;
  * server as MCP on 0.0.0.0:9010: GET / is the panel, /mcp stays the MCP
  * JSON-RPC endpoint. Static assets live in assets/velo_web/ and work
  * fully offline on the LAN; all settings read/write the exact same
- * SharedPreferences the in-app code already uses (VeloAiConfig,
- * VeloAiController) — there is no second storage.
+ * SharedPreferences the in-app code already uses (VeloMcpConfig) —
+ * there is no second storage.
  *
  * Per the owner's explicit order the panel has NO login/password: it is
  * for his own trusted LAN only. The MCP endpoint itself keeps its
@@ -42,33 +38,36 @@ import java.util.concurrent.TimeUnit;
  *   GET  /api/settings           full current settings state
  *   POST /api/settings/mcp       {enabled}
  *   POST /api/settings/mcp/regenerate
- *   POST /api/settings/veloai    {enabled?, base_url?, api_key?, model?,
- *                                 bubble?, show_agent_work?}
- *   POST /api/settings/veloai/memory {action: clear|compact}
  */
 public class VeloWebPanel {
 
     private static final String ASSET_DIR = "velo_web/";
 
     // ------------------------------------------------------------------
-    // Panel URL helpers (used by the in-app "Web panel" row, the Velo-AI
-    // chat header menu and the off-answer message)
+    // Panel URL helpers (used by the in-app "Web panel" row)
     // ------------------------------------------------------------------
 
     /** First LAN panel URL, or a placeholder when no address is known. */
     public static String panelUrl() {
+        if (!VeloMcpHub.isHub()) {
+            return "http://127.0.0.1:" + VeloMcpConfig.MCP_PORT + "/";
+        }
         ArrayList<String> ips = VeloMcpServer.getLocalIpAddresses();
         if (!ips.isEmpty()) {
-            return "http://" + ips.get(0) + ":" + VeloAiConfig.MCP_PORT + "/";
+            return "http://" + ips.get(0) + ":" + VeloMcpConfig.MCP_PORT + "/";
         }
-        return "http://<phone-ip>:" + VeloAiConfig.MCP_PORT + "/";
+        return "http://<phone-ip>:" + VeloMcpConfig.MCP_PORT + "/";
     }
 
     /** All LAN panel URLs (for the settings page). */
     public static ArrayList<String> panelUrls() {
         ArrayList<String> out = new ArrayList<>();
+        if (!VeloMcpHub.isHub()) {
+            out.add("http://127.0.0.1:" + VeloMcpConfig.MCP_PORT + "/");
+            return out;
+        }
         for (String ip : VeloMcpServer.getLocalIpAddresses()) {
-            out.add("http://" + ip + ":" + VeloAiConfig.MCP_PORT + "/");
+            out.add("http://" + ip + ":" + VeloMcpConfig.MCP_PORT + "/");
         }
         return out;
     }
@@ -78,8 +77,8 @@ public class VeloWebPanel {
      * in-app "Web panel" settings row), then returns the panel URL.
      */
     public static String ensureStarted(Context context) {
-        VeloAiConfig.setMcpEnabled(true);
-        VeloAiConfig.getMcpToken();
+        VeloMcpConfig.setMcpEnabled(true);
+        VeloMcpConfig.getMcpToken();
         Context ctx = context != null ? context
                 : ApplicationLoader.applicationContext;
         try {
@@ -90,7 +89,7 @@ public class VeloWebPanel {
         return panelUrl();
     }
 
-    /** Opens the panel URL in a browser (Velo-AI chat header entry). */
+    /** Opens the panel URL in a browser (in-app "Web panel" row). */
     public static void openInBrowser(Context context) {
         if (context == null) {
             return;
@@ -140,10 +139,6 @@ public class VeloWebPanel {
                     return post ? handleMcpToggle(session) : null;
                 case "/api/settings/mcp/regenerate":
                     return post ? handleMcpRegenerate() : null;
-                case "/api/settings/veloai":
-                    return post ? handleVeloAiSave(session) : null;
-                case "/api/settings/veloai/memory":
-                    return post ? handleMemory(session) : null;
                 default:
                     return null;
             }
@@ -180,12 +175,18 @@ public class VeloWebPanel {
         JSONObject o = new JSONObject();
         o.put("ok", true);
         o.put("version", appVersion());
-        o.put("port", VeloAiConfig.MCP_PORT);
+        o.put("port", VeloMcpConfig.MCP_PORT);
+        o.put("app", VeloMcpHub.appTag());
+        o.put("hub", VeloMcpHub.isHub());
         o.put("server_running", VeloMcpServer.isRunning());
         o.put("last_error", VeloMcpServer.getLastError());
         org.json.JSONArray addrs = new org.json.JSONArray();
-        for (String ip : VeloMcpServer.getLocalIpAddresses()) {
-            addrs.put("http://" + ip + ":" + VeloAiConfig.MCP_PORT + "/mcp");
+        if (VeloMcpHub.isHub()) {
+            for (String ip : VeloMcpServer.getLocalIpAddresses()) {
+                addrs.put("http://" + ip + ":" + VeloMcpConfig.MCP_PORT + "/mcp");
+            }
+        } else {
+            addrs.put("http://127.0.0.1:" + VeloMcpConfig.MCP_PORT + "/mcp");
         }
         o.put("mcp_addresses", addrs);
         org.json.JSONArray panels = new org.json.JSONArray();
@@ -193,21 +194,15 @@ public class VeloWebPanel {
             panels.put(u);
         }
         o.put("panel_addresses", panels);
-        o.put("mcp_enabled", VeloAiConfig.isMcpEnabled());
-        o.put("token", VeloAiConfig.getMcpToken());
+        o.put("mcp_enabled", VeloMcpConfig.isMcpEnabled());
+        o.put("token", VeloMcpConfig.getMcpToken());
         JSONObject clients = new JSONObject();
         clients.put("mcp_requests", VeloMcpServer.getMcpRequestCount());
         clients.put("last_client_ip", VeloMcpServer.getLastClientIp());
         clients.put("last_client_time", VeloMcpServer.getLastClientTime());
         o.put("clients", clients);
-        o.put("velo_ai_enabled", VeloAiConfig.isVeloAiEnabled());
-        o.put("base_url", VeloAiConfig.getBaseUrl());
-        o.put("api_key", VeloAiConfig.getApiKey());
-        o.put("model", VeloAiConfig.getModel());
-        o.put("bubble_enabled", VeloAiConfig.isBubbleEnabled());
-        o.put("show_agent_work", VeloAiConfig.isShowAgentWork());
-        o.put("history_messages",
-                VeloAiController.getInstance().getHistory().size());
+        o.put("apps", VeloMcpHub.appsStatus());
+        o.put("updated_at", System.currentTimeMillis());
         return o;
     }
 
@@ -217,12 +212,12 @@ public class VeloWebPanel {
         boolean enabled = body.optBoolean("enabled", false);
         Context ctx = ApplicationLoader.applicationContext;
         if (enabled) {
-            VeloAiConfig.setMcpEnabled(true);
-            VeloAiConfig.getMcpToken();
+            VeloMcpConfig.setMcpEnabled(true);
+            VeloMcpConfig.getMcpToken();
             try {
                 VeloMcpService.start(ctx);
             } catch (Throwable e) {
-                VeloAiConfig.setMcpEnabled(false);
+                VeloMcpConfig.setMcpEnabled(false);
                 JSONObject err = new JSONObject();
                 err.put("ok", false);
                 err.put("error", "could not start server: "
@@ -230,7 +225,7 @@ public class VeloWebPanel {
                 return jsonResponse(err);
             }
         } else {
-            VeloAiConfig.setMcpEnabled(false);
+            VeloMcpConfig.setMcpEnabled(false);
             // Answer first, then stop on a side thread so this response
             // is not truncated by the server going away mid-send.
             Thread stopper = new Thread(() -> {
@@ -248,78 +243,10 @@ public class VeloWebPanel {
     }
 
     private static VeloHttp.Response handleMcpRegenerate() throws Exception {
-        String token = VeloAiConfig.regenerateMcpToken();
+        String token = VeloMcpConfig.regenerateMcpToken();
         JSONObject o = settingsJson();
         o.put("token", token);
         o.put("regenerated", true);
-        return jsonResponse(o);
-    }
-
-    private static VeloHttp.Response handleVeloAiSave(
-            VeloHttp.Request session) throws Exception {
-        JSONObject body = readJsonBody(session);
-        boolean bubbleTouched = false;
-        if (body.has("enabled")) {
-            VeloAiConfig.setVeloAiEnabled(body.optBoolean("enabled", true));
-            bubbleTouched = true;
-        }
-        if (body.has("base_url")) {
-            VeloAiConfig.setBaseUrl(body.optString("base_url", ""));
-        }
-        if (body.has("api_key")) {
-            VeloAiConfig.setApiKey(body.optString("api_key", ""));
-        }
-        if (body.has("model")) {
-            VeloAiConfig.setModel(body.optString("model", ""));
-        }
-        if (body.has("bubble_enabled")) {
-            VeloAiConfig.setBubbleEnabled(
-                    body.optBoolean("bubble_enabled", true));
-            bubbleTouched = true;
-        }
-        if (body.has("show_agent_work")) {
-            VeloAiConfig.setShowAgentWork(
-                    body.optBoolean("show_agent_work", true));
-        }
-        if (bubbleTouched) {
-            VeloAiBubble.refreshVisibility();
-        }
-        return jsonResponse(settingsJson());
-    }
-
-    private static VeloHttp.Response handleMemory(
-            VeloHttp.Request session) throws Exception {
-        JSONObject body = readJsonBody(session);
-        String action = body.optString("action", "");
-        final String[] error = new String[1];
-        CountDownLatch latch = new CountDownLatch(1);
-        // Controller/dialog memory writes belong on the UI thread, like
-        // the old in-app buttons did them.
-        AndroidUtilities.runOnUIThread(() -> {
-            try {
-                if ("clear".equals(action)) {
-                    VeloAiController.getInstance().clearHistory();
-                    VeloAiDialog.clearHistory(UserConfig.selectedAccount);
-                } else if ("compact".equals(action)) {
-                    error[0] = VeloAiController.getInstance()
-                            .compactHistory();
-                } else {
-                    error[0] = "unknown action: " + action;
-                }
-            } catch (Throwable e) {
-                error[0] = e.getMessage();
-            } finally {
-                latch.countDown();
-            }
-        });
-        latch.await(15, TimeUnit.SECONDS);
-        JSONObject o = new JSONObject();
-        o.put("ok", error[0] == null);
-        if (error[0] != null) {
-            o.put("error", error[0]);
-        }
-        o.put("history_messages",
-                VeloAiController.getInstance().getHistory().size());
         return jsonResponse(o);
     }
 

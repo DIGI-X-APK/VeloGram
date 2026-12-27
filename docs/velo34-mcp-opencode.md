@@ -40,13 +40,18 @@ url/headers/oauth fields are the same.
 ## Rules the agent can rely on
 
 - Start with `velo_status`, then `list_accounts`.
+- On the main app (hub) `list_accounts` merges the main app and the
+  VeloGram 2..6 clones (`main:<slot>`, `c2:<slot>`..`c6:<slot>`); pass that
+  exact account value to other tools (a bare number means `main`), and a
+  clone that is closed shows `reachable=false` in `apps[]`.
 - `account` is stateless per call and never switches the phone's selected
   account (only `switch_account` and the UI-control tools touch the phone).
 - Dialog ids are phone-side: user/bot `+id`, basic group `-chat_id`,
   channel/supergroup `-channel_id`. Bot-API `-100...` and telegram-tt
   `-(10^12+id)` inputs are normalized.
 - Sends always need an explicit chat target; destructive tools need
-  `confirm=true`; there are no logout/delete-account tools.
+  `confirm=true`. Logging out one account is `logout_account{account or
+  phone, confirm:true}` (velo41); account deletion is still not exposed.
 - Media and screenshots return only to the MCP caller, never to a chat.
 - Watch for new messages with `wait_changes` (seq cursor) instead of
   polling. History pagination: `read_history` with
@@ -56,6 +61,6 @@ url/headers/oauth fields are the same.
   decoded; larger files go by `path` of a file already on the phone.
   Returned media caps at `max_bytes` (default 8 MiB, max 32 MiB).
 
-## Tools (69)
+## Tools (80)
 
-`list_accounts`, `current_account`, `switch_account`, `list_chats`, `get_current_chat`, `chat_info`, `get_members`, `read_messages`, `send_message`, `edit_message`, `delete_messages`, `delete_chat_history`, `leave_chat`, `set_dialog_pin`, `set_dialog_mute`, `set_dialog_archive`, `block_user`, `unblock_user`, `mark_read`, `react`, `press_button`, `forward_messages`, `send_photo`, `send_file`, `list_recent_stickers`, `list_saved_gifs`, `search_gifs`, `send_sticker`, `send_gif`, `take_screenshot`, `start_bot`, `join_chat`, `search_messages`, `search_chats`, `global_search`, `open_chat`, `set_profile`, `manage_folders`, `velo_status`, `get_me`, `get_dialogs_page`, `read_history`, `get_message`, `get_messages_by_id`, `get_peer`, `search_peers`, `search_messages_page`, `pin_message`, `vote_poll`, `send_typing`, `get_draft`, `set_draft`, `set_dialog_flags`, `list_folders`, `edit_folder`, `delete_folder`, `reorder_folders`, `search_stickers`, `send_media`, `get_message_media`, `get_peer_avatar`, `wait_changes`, `dump_screen`, `tap`, `long_press`, `swipe`, `press_back`, `type_text`, `wait_screen`
+`list_accounts`, `current_account`, `switch_account`, `logout_account`, `list_chats`, `get_current_chat`, `chat_info`, `get_members`, `read_messages`, `send_message`, `edit_message`, `delete_messages`, `delete_chat_history`, `leave_chat`, `set_dialog_pin`, `set_dialog_mute`, `set_dialog_archive`, `block_user`, `unblock_user`, `mark_read`, `react`, `press_button`, `forward_messages`, `send_photo`, `send_file`, `list_recent_stickers`, `list_saved_gifs`, `search_gifs`, `send_sticker`, `send_gif`, `take_screenshot`, `start_bot`, `join_chat`, `search_messages`, `search_chats`, `global_search`, `open_chat`, `set_profile`, `manage_folders`, `velo_status`, `get_me`, `get_dialogs_page`, `read_history`, `get_message`, `get_messages_by_id`, `get_peer`, `search_peers`, `search_messages_page`, `pin_message`, `vote_poll`, `send_typing`, `get_draft`, `set_draft`, `set_dialog_flags`, `list_folders`, `edit_folder`, `delete_folder`, `reorder_folders`, `search_stickers`, `send_media`, `get_message_media`, `get_peer_avatar`, `wait_changes`, `dump_screen`, `tap`, `long_press`, `swipe`, `press_back`, `type_text`, `wait_screen`

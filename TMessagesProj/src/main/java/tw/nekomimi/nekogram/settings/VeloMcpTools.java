@@ -25,11 +25,11 @@ import java.util.Locale;
  * agent can call over
  * http://phone-ip:9010. This class only (a) describes the tools with JSON
  * Schemas for tools/list, (b) enforces the MCP safety locks in code, and
- * (c) delegates execution to {@link VeloAiTools} on the MCP worker thread
+ * (c) delegates execution to {@link VeloEngine} on the MCP worker thread
  * with MCP strict mode on. The brain is the caller's agent; VeloGram only
  * executes and reports honest, verified results.
  *
- * Safety locks (enforced here AND inside VeloAiTools/VeloAiUi):
+ * Safety locks (enforced here AND inside VeloEngine/VeloUiControl):
  * 1. Screenshot tools return the image only to the MCP caller. There is
  *    no code path that sends a screenshot to any Telegram chat.
  * 2. send_message/send_photo/send_file/send_sticker/send_gif/
@@ -37,8 +37,9 @@ import java.util.Locale;
  *    or numeric dialog id) in the call itself. Missing/ambiguous targets
  *    are refused with the candidate list; nothing is ever guessed.
  * 3. delete_messages/delete_chat_history/leave_chat and destructive UI
- *    taps require confirm=true. Log out / account deletion are not
- *    exposed as tools at all.
+ *    taps require confirm=true. Logging out one account is exposed only
+ *    as logout_account (velo41, {@link VeloLogout}) with an explicitly
+ *    named account and confirm=true; account deletion is not exposed.
  * 4. Authentication (Bearer token) is enforced by VeloMcpServer.
  * 5. report files ONE Telegram report for ONE explicitly named
  *    target (post link, or chat + message_id, or whole chat) with
@@ -50,8 +51,8 @@ import java.util.Locale;
  *    from the caller (never read from any chat, never logged or
  *    echoed); one flow at a time with a 10-minute expiry and
  *    login_cancel; the selected account is switched only with
- *    switch_to_account=true. Log out / account deletion remain
- *    unexposed.
+ *    switch_to_account=true. Logging out an account is a separate
+ *    tool (logout_account, velo41).
  */
 public class VeloMcpTools {
 
@@ -74,15 +75,20 @@ public class VeloMcpTools {
                     + "group -chat_id, channel/supergroup -channel_id). "
                     + "Alternative: pass chat=exact username instead.";
     private static final String ACCOUNT =
-            "optional logged-in account SLOT index (from "
-                    + "list_accounts; slots are non-contiguous \u2014 "
-                    + "removed accounts leave gaps \u2014 so pass the "
-                    + "exact account value, never a list position). "
-                    + "Stateless per request: it selects which account "
-                    + "executes THIS call and never switches the account "
-                    + "selected on the phone (only switch_account and the "
-                    + "UI-control tools touch the phone). Default: the "
-                    + "currently selected account.";
+            "optional account reference (from list_accounts): "
+                    + "\"main:<slot>\" for the main VeloGram app or "
+                    + "\"c2:<slot>\"..\"c6:<slot>\" for the clones "
+                    + "(slot is the app's own account slot index, "
+                    + "non-contiguous \u2014 removed accounts leave gaps "
+                    + "\u2014 so pass the exact account value, never a "
+                    + "list position; a bare number means the main app "
+                    + "slot). On the main app (hub) a clone account is "
+                    + "served by that clone transparently; calls without "
+                    + "account use the main app's currently selected "
+                    + "account. Stateless per request: it selects which "
+                    + "account executes THIS call and never switches the "
+                    + "account selected on the phone (only switch_account "
+                    + "and the UI-control tools touch the phone).";
     /** Decoded base64 upload cap; larger files: put the file on the
      *  phone and pass path instead. */
     private static final int MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
@@ -95,16 +101,25 @@ public class VeloMcpTools {
         JSONArray tools = new JSONArray();
         try {
             tools.put(def("list_accounts",
-                    "List all logged-in accounts: account (SLOT index in the app's account table \u2014 non-contiguous, gaps are removed accounts; logged_in_accounts is the count, not the highest slot), phone, name, which one is current, and used (true for the app's Used Accounts; used_accounts counts them). used_only=true lists only Used Accounts. Pass the exact account/slot value to other tools. Read-only.",
-                    props(prop("used_only", "boolean", "true for only Used Accounts (used=true)")), req()));
+                    "List all logged-in accounts of the main VeloGram app AND the VeloGram 2..6 clones merged into one list (velo41 hub): each entry has app (\"main\" or \"c2\"..\"c6\"), account (composite reference \"main:12\" / \"c2:12\" \u2014 pass this exact value to other tools), slot (the app's own account slot; non-contiguous, gaps are removed accounts), phone, name, username, current (selected inside that app; only main is the phone screen), used (that app's Used Accounts flag), country, country_iso (e.g. \"FR\"), country_code (calling code), flag and group (\"used\", an ISO code, or \"unknown\"). groups[] is the exact split the app's Velo-Config shows: the \"used\" group (\u2b50 Used Accounts) first, then each country by count (most first), then unknown \u2014 a Used account is counted ONLY in the used group and never under a country. Filter fast with used_only=true or group=used | group=FR | group=unknown (group=FR returns the non-used FR accounts). apps[] reports which apps are reachable right now (a clone whose app is closed or MCP is off shows reachable=false and its accounts are missing) plus per-app counts. Read-only.",
+                    props(prop("used_only", "boolean", "true for only Used Accounts (used=true) across all apps"),
+                            prop("group", "string", "optional group filter: \"used\", a two-letter country ISO like \"FR\" (non-used accounts of that country), or \"unknown\"; omit for all accounts")),
+                    req()));
             tools.put(def("current_account",
                     "The currently selected account (index, phone, name, id). Read-only.",
                     props(), req()));
             tools.put(def("switch_account",
-                    "Switch the app to another logged-in account by index (from list_accounts) or exact phone (digits, no + or spaces). Verified by the app before success is reported.",
-                    props(prop("account", "integer", ACCOUNT),
+                    "Switch the app to another logged-in account. Give account (from list_accounts, e.g. \"main:12\" or \"c2:12\"; on the hub a clone account switches that clone's selected account) or exact phone (digits, no + or spaces). Verified by the app before success is reported.",
+                    props(prop("account", "integer", "account reference from list_accounts (e.g. main:12 or c2:12; bare number means main)"),
                             prop("phone", "string", "phone number with country code, no + and no spaces")),
                     req()));
+            // ---- velo41: logout tool ----
+            tools.put(def("logout_account",
+                    "DESTRUCTIVE (LOG OUT): log one account out of the app with Telegram's real Log Out (auth.logOut on the server, push unregistered, local account data cleared), exactly like the app's Log Out button. The account must be named explicitly: account=<slot from list_accounts> or phone=<number with country code>; there is no \"current account\" default. Requires confirm=true, only when the user explicitly ordered logging out this exact account. Verified on the phone (config cleared, account removed) before logged_out=true is reported; the server-side logout is asynchronous. If another account is selected on the phone, that selection is kept (ui_selection_restored). Account deletion and \"delete all accounts\" are NOT covered by this tool: one account per call.",
+                    props(prop("account", "integer", "account reference from list_accounts, e.g. main:12 or c2:12 (required unless phone is given; a bare number means the main app slot)"),
+                            prop("phone", "string", "account phone number with country code, no + and no spaces (alternative to account)"),
+                            prop("confirm", "boolean", "MUST be true: explicit confirmation that the user ordered logging out this exact account")),
+                    req("confirm")));
             // ---- velo40: Add-Account (login) tools ----
             tools.put(def("login_start",
                     "ADD ACCOUNT: start logging in a NEW account with an explicit phone number (country code + digits; + and spaces allowed). Requires confirm=true, only when the user explicitly gave this exact number. Telegram sends a login code (result: state=awaiting_code, code_type app|sms|call|email|..., code_length, code_delivery, resend_timeout_seconds); then ask the user for the code and call login_code. The code is ONLY ever taken from the login_code argument: never read it from any chat (including Telegram service messages) and never guess it. One login flow at a time (login_status shows it, login_cancel aborts, it expires after 10 minutes). A number already logged in is refused with its slot (code already_logged_in, nothing sent). The phone's selected account is NOT switched unless switch_to_account=true. Optional first_name/last_name are used only if the number is brand-new (sign-up); if omitted you will be asked via state=awaiting_signup. Sometimes Telegram logs straight in without a code (state=done with the verified account). Telegram errors are verbatim with a structured code (phone_number_banned, phone_number_invalid, flood_wait + flood_wait_seconds, ...).",
@@ -138,7 +153,7 @@ public class VeloMcpTools {
                     "ADD ACCOUNT: abort the in-progress login flow (also tells Telegram to cancel the code). No account is added and the selected account is not changed. Safe to call when idle (cancelled=false).",
                     props(), req()));
             tools.put(def("list_chats",
-                    "List dialogs (chats) of an account, newest first: id, title, type (user/bot/group/supergroup/channel/monoforum), unread counts, pinned, folder_id, last_message_date. The app-internal virtual Velo-AI dialog (4242424242) is excluded, same as get_dialogs_page. folder_id filters by chat folder (0=all chats; get folder ids from manage_folders). unread_only=true keeps only chats with unread messages/mentions. Paginate with offset. Read-only.",
+                    "List dialogs (chats) of an account, newest first: id, title, type (user/bot/group/supergroup/channel/monoforum), unread counts, pinned, folder_id, last_message_date. folder_id filters by chat folder (0=all chats; get folder ids from manage_folders). unread_only=true keeps only chats with unread messages/mentions. Paginate with offset. Read-only.",
                     props(prop("limit", "integer", "how many chats, default 30, max 100"),
                             prop("folder_id", "integer", "chat folder id, default 0 (all chats)"),
                             prop("unread_only", "boolean", "true for only chats with unread messages/mentions"),
@@ -417,7 +432,7 @@ public class VeloMcpTools {
                     props(prop("account", "integer", ACCOUNT)),
                     req()));
             tools.put(def("get_dialogs_page",
-                    "One page of dialogs straight from Telegram (messages.getDialogs), newest first, with unread counts, draft, folder_ids, muted/pinned/archived state and last_message. Cursor pagination: pass next_offset_date/next_offset_id/next_offset_peer from the previous result until is_fully_loaded=true. folder_id filters by folder (see list_folders); archived=true reads the Archived folder. The app-internal virtual Velo-AI dialog (4242424242) is excluded, same as list_chats. Read-only.",
+                    "One page of dialogs straight from Telegram (messages.getDialogs), newest first, with unread counts, draft, folder_ids, muted/pinned/archived state and last_message. Cursor pagination: pass next_offset_date/next_offset_id/next_offset_peer from the previous result until is_fully_loaded=true. folder_id filters by folder (see list_folders); archived=true reads the Archived folder. Read-only.",
                     props(prop("limit", "integer", "page size, default 50, max 100"),
                             prop("offset_date", "integer", "cursor: next_offset_date of previous page"),
                             prop("offset_id", "integer", "cursor: next_offset_id of previous page"),
@@ -679,7 +694,17 @@ public class VeloMcpTools {
     private static JSONObject prop(String name, String type, String description)
             throws Exception {
         JSONObject schema = new JSONObject();
-        schema.put("type", type);
+        if ("account".equals(name) && "integer".equals(type)) {
+            // velo41: account references from list_accounts are strings
+            // ("main:12", "c2:12"); a bare number still means the main
+            // app slot (backward compatible). Accept both in the schema.
+            JSONArray types = new JSONArray();
+            types.put("string");
+            types.put("integer");
+            schema.put("type", types);
+        } else {
+            schema.put("type", type);
+        }
         schema.put("description", description);
         JSONObject wrapper = new JSONObject();
         wrapper.put("__name", name);
@@ -755,14 +780,34 @@ public class VeloMcpTools {
                 return resultToMcp(VeloLogin.call(name, args)
                         .toString());
             }
+            // velo41 hub (main app): merged list_accounts across main +
+            // clones, and forwarding of clone-account calls to the clone.
+            if (VeloMcpHub.isHub() && "list_accounts".equals(name)) {
+                return VeloMcpHub.listAccounts(args);
+            }
+            JSONObject routed = VeloMcpHub.routeIfRemote(name, args);
+            if (routed != null) {
+                return routed;
+            }
             int account = "wait_changes".equals(name)
                     && args.optInt("account", 0) == -1
                     ? -1 : resolveAccount(args);
+            // velo41: normalize a composite account reference ("main:12",
+            // "12", 12) to the resolved main-app slot for the layers below.
+            if (account >= 0 && args.has("account")) {
+                args.put("account", account);
+            }
 
             // Screenshot: image goes ONLY to this caller. This path has no
             // Telegram-send code at all (captureScreenshotOnly only captures).
             if ("take_screenshot".equals(name)) {
                 return screenshotResult(account, args);
+            }
+
+            // velo41: log out one account (real Log Out, confirm required).
+            if (VeloLogout.isLogoutTool(name)) {
+                return resultToMcp(VeloLogout.call(account, args)
+                        .toString());
             }
 
             if (isContractTool(name)) {
@@ -822,7 +867,7 @@ public class VeloMcpTools {
             }
 
             // Destructive UI taps: confirm is the MCP flag name; the tool
-            // layer and VeloAiUi accept allow_destructive as well.
+            // layer and VeloUiControl accept allow_destructive as well.
             if (("tap".equals(name) || "long_press".equals(name))
                     && args.optBoolean("confirm", false)) {
                 args.put("allow_destructive", true);
@@ -834,8 +879,8 @@ public class VeloMcpTools {
                     || "list_saved_gifs".equals(internal)
                     || "search_gifs".equals(internal)) {
                 String json = runInternalCapture(internal, args, account);
-                List<VeloAiController.PendingImage> images =
-                        VeloAiController.getInstance().drainThreadImages();
+                List<VeloRuntime.PendingImage> images =
+                        VeloRuntime.getInstance().drainThreadImages();
                 return withPreviewImages(json, images);
             }
 
@@ -1021,6 +1066,10 @@ public class VeloMcpTools {
             case "login_status":
             case "login_cancel":
                 return 30;
+            case "logout_account":
+                // velo41: UI-thread logout work + optional selection
+                // restore, no long Telegram round trip is awaited.
+                return 60;
             case "react":
             case "get_allowed_reactions":
             case "send_photo":
@@ -1058,7 +1107,7 @@ public class VeloMcpTools {
      * a monoforum dialog id (same shape) is preserved (velo36).
      */
     private static long normalizeDialogId(int account, long chatId) {
-        return VeloAiTools.normalizeDialogId(account, chatId);
+        return VeloEngine.normalizeDialogId(account, chatId);
     }
 
     /** Rewrites a numeric chat argument to canonical dialog-id form. */
@@ -1097,11 +1146,6 @@ public class VeloMcpTools {
                     + "without @, or \"saved\"). There is no default or "
                     + "current-chat target over MCP. "
                     + candidatesText(account);
-            return 0;
-        }
-        if (isVeloAiTarget(chat)) {
-            error[0] = tool + " refused: the Velo-AI chat itself is not a "
-                    + "valid MCP target.";
             return 0;
         }
         String trimmed = chat.trim();
@@ -1430,7 +1474,7 @@ public class VeloMcpTools {
                 } catch (Throwable ignored) {
                 }
                 out.put("version", version == null ? "" : version);
-                out.put("mcp_port", VeloAiConfig.MCP_PORT);
+                out.put("mcp_port", VeloMcpConfig.MCP_PORT);
                 out.put("tools", definitions().length());
                 out.put("selected_account", UserConfig.selectedAccount);
                 int loggedIn = 0;
@@ -1440,7 +1484,7 @@ public class VeloMcpTools {
                     }
                 }
                 out.put("logged_in_accounts", loggedIn);
-                out.put("used_accounts", VeloAiTools.usedAccountCount());
+                out.put("used_accounts", VeloEngine.usedAccountCount());
                 out.put("account_slots_total", UserConfig.MAX_ACCOUNT_COUNT);
                 out.put("account_slots_note", "account values are SLOT "
                         + "indexes (0.." + (UserConfig.MAX_ACCOUNT_COUNT - 1)
@@ -1491,7 +1535,7 @@ public class VeloMcpTools {
                     return errorResult(error[0], "safety_refused");
                 }
                 if (args.optBoolean("direct", false)
-                        || VeloAiTools.isMonoforumDialog(account, chatId)) {
+                        || VeloEngine.isMonoforumDialog(account, chatId)) {
                     // velo36: monoforum history goes through the proven
                     // read_messages direct path (the plain history
                     // endpoint rejected monoforum ids with
@@ -1811,11 +1855,6 @@ public class VeloMcpTools {
                     return reportErrorResult(name + " refused: the "
                             + "target is your own account / Saved "
                             + "Messages", "invalid_arguments");
-                }
-                if (chatId == 4242424242L) {
-                    return reportErrorResult(name + " refused: the "
-                            + "Velo-AI chat itself is not a valid "
-                            + "MCP target", "safety_refused");
                 }
                 String reason = args.optString("reason", "").trim();
                 if (reason.isEmpty() && (optionPath == null
@@ -2386,7 +2425,7 @@ public class VeloMcpTools {
         return out.toByteArray();
     }
 
-    /** Maps MCP tool names to the existing VeloAiTools names. */
+    /** Maps MCP tool names to the existing VeloEngine names. */
     private static String internalName(String mcpName) {
         switch (mcpName) {
             case "current_account":
@@ -2448,7 +2487,33 @@ public class VeloMcpTools {
 
     private static int resolveAccount(JSONObject args) throws Exception {
         if (args.has("account")) {
-            int a = args.optInt("account", UserConfig.selectedAccount);
+            Object raw = args.opt("account");
+            int a;
+            if (raw instanceof Number) {
+                a = ((Number) raw).intValue();
+            } else {
+                String s = String.valueOf(raw == null ? "" : raw).trim();
+                int colon = s.indexOf(':');
+                if (colon > 0) {
+                    String app = s.substring(0, colon).trim();
+                    if (!VeloMcpHub.APP_MAIN.equals(app)) {
+                        // On the hub, clone accounts are forwarded in
+                        // VeloMcpHub.routeIfRemote before this point.
+                        throw new Exception("account " + s + " belongs "
+                                + "to app " + app + ", which is not "
+                                + "reachable from this app");
+                    }
+                    s = s.substring(colon + 1).trim();
+                }
+                try {
+                    a = Integer.parseInt(s);
+                } catch (Exception e) {
+                    throw new Exception("account " + s + " is not valid; "
+                            + "pass the exact account value from "
+                            + "list_accounts (e.g. \"main:12\" or "
+                            + "\"c2:12\")");
+                }
+            }
             if (a < 0 || a >= UserConfig.MAX_ACCOUNT_COUNT
                     || !UserConfig.getInstance(a).isClientActivated()) {
                 throw new Exception("account " + a + " is not logged in");
@@ -2484,20 +2549,11 @@ public class VeloMcpTools {
                 || v.equals("this") || v.equals("same chat");
     }
 
-    private static boolean isVeloAiTarget(String value) {
-        if (value == null) {
-            return false;
-        }
-        String v = value.trim().toLowerCase(Locale.US);
-        return v.equals("velo-ai") || v.equals("velo_ai") || v.equals("veloai")
-                || v.equals("4242424242");
-    }
-
     /** Candidate chats listed in refusal errors (never auto-picked). */
     private static String candidatesText(int account) {
         String current = "none remembered";
         try {
-            String json = VeloAiTools.execute("get_current_chat",
+            String json = VeloEngine.execute("get_current_chat",
                     new JSONObject(), account);
             JSONObject parsed = new JSONObject(json);
             if (parsed.optBoolean("ok", false)) {
@@ -2518,11 +2574,6 @@ public class VeloMcpTools {
                     + "chat explicitly (exact username without @, or numeric "
                     + "dialog id, or \"saved\"). There is no default or "
                     + "current-chat target over MCP. " + candidatesText(account);
-        }
-        if (isVeloAiTarget(value)) {
-            return tool + " refused: the Velo-AI chat itself is not a valid "
-                    + "MCP target. Name a real Telegram chat by exact "
-                    + "username or dialog id.";
         }
         return null;
     }
@@ -2615,7 +2666,7 @@ public class VeloMcpTools {
             throws Exception {
         String chat = args.optString("chat", "");
         JSONObject wakeInfo = maybeWakeScreen(args);
-        File shot = VeloAiTools.captureScreenshotOnly(account, chat);
+        File shot = VeloEngine.captureScreenshotOnly(account, chat);
         if (shot == null || !shot.isFile()) {
             return errorResult("could not capture the screen (protected "
                     + "screen, navigation failed, or app window not open). "
@@ -2627,11 +2678,11 @@ public class VeloMcpTools {
         text.put("screenshot", true);
         text.put("bytes", bytes.length);
         text.put("delivered_to", "MCP caller only");
-        boolean black = VeloAiController.lastScreenshotBlack();
+        boolean black = VeloRuntime.lastScreenshotBlack();
         text.put("screen_state", black ? "black_frame"
                 : "captured");
         text.put("capture_attempts",
-                VeloAiController.lastScreenshotAttempts());
+                VeloRuntime.lastScreenshotAttempts());
         if (black) {
             text.put("black_note", "every capture attempt was a black "
                     + "frame (window not drawn / display off / protected "
@@ -2798,16 +2849,16 @@ public class VeloMcpTools {
     private static JSONObject runInternalJson(String internal,
                                                 JSONObject args, int account)
             throws Exception {
-        VeloAiController.getInstance().beginThreadImageCapture();
-        VeloAiTools.setMcpMode(true);
+        VeloRuntime.getInstance().beginThreadImageCapture();
+        VeloEngine.setMcpMode(true);
         String json;
         try {
-            json = VeloAiTools.execute(internal, args, account);
+            json = VeloEngine.execute(internal, args, account);
         } finally {
-            VeloAiTools.setMcpMode(false);
+            VeloEngine.setMcpMode(false);
         }
-        List<VeloAiController.PendingImage> images =
-                VeloAiController.getInstance().drainThreadImages();
+        List<VeloRuntime.PendingImage> images =
+                VeloRuntime.getInstance().drainThreadImages();
         JSONObject parsed;
         try {
             parsed = new JSONObject(json);
@@ -2827,27 +2878,27 @@ public class VeloMcpTools {
     /** Like runInternal but leaves thread-captured images for the caller. */
     private static String runInternalCapture(String internal, JSONObject args,
                                              int account) throws Exception {
-        VeloAiController.getInstance().beginThreadImageCapture();
-        VeloAiTools.setMcpMode(true);
+        VeloRuntime.getInstance().beginThreadImageCapture();
+        VeloEngine.setMcpMode(true);
         try {
-            return VeloAiTools.execute(internal, args, account);
+            return VeloEngine.execute(internal, args, account);
         } finally {
-            VeloAiTools.setMcpMode(false);
+            VeloEngine.setMcpMode(false);
         }
     }
 
     private static String runInternal(String internal, JSONObject args,
                                       int account) throws Exception {
-        VeloAiController.getInstance().beginThreadImageCapture();
-        VeloAiTools.setMcpMode(true);
+        VeloRuntime.getInstance().beginThreadImageCapture();
+        VeloEngine.setMcpMode(true);
         String json;
         try {
-            json = VeloAiTools.execute(internal, args, account);
+            json = VeloEngine.execute(internal, args, account);
         } finally {
-            VeloAiTools.setMcpMode(false);
+            VeloEngine.setMcpMode(false);
         }
-        List<VeloAiController.PendingImage> images =
-                VeloAiController.getInstance().drainThreadImages();
+        List<VeloRuntime.PendingImage> images =
+                VeloRuntime.getInstance().drainThreadImages();
         if (images.isEmpty()) {
             return json;
         }
@@ -2861,7 +2912,7 @@ public class VeloMcpTools {
         }
     }
 
-    private static JSONObject resultToMcp(String resultJson) throws Exception {
+    static JSONObject resultToMcp(String resultJson) throws Exception {
         JSONObject parsed = new JSONObject(resultJson);
         boolean ok = parsed.optBoolean("ok", false);
         if (!ok && parsed.optString("code", "").isEmpty()) {
@@ -2884,7 +2935,7 @@ public class VeloMcpTools {
      * (runInternalJson already counted them; here we attach the bytes.)
      */
     private static JSONObject withPreviewImages(String resultJson,
-                                                  List<VeloAiController.PendingImage> images)
+                                                  List<VeloRuntime.PendingImage> images)
             throws Exception {
         JSONObject result = new JSONObject();
         JSONArray content = new JSONArray();
@@ -2900,7 +2951,7 @@ public class VeloMcpTools {
             }
         } catch (Exception ignored) {
         }
-        for (VeloAiController.PendingImage image : images) {
+        for (VeloRuntime.PendingImage image : images) {
             if (image.label != null && !image.label.isEmpty()) {
                 content.put(textBlock(image.label));
             }

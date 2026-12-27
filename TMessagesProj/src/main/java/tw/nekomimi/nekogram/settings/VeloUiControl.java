@@ -30,9 +30,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Full in-app UI control for Velo-AI (velo25).
+ * Full in-app UI control for the MCP UI tools (velo25).
  *
- * The agent lives inside VeloGram, so it drives the app's own view
+ * The controller runs inside VeloGram, so it drives the app's own view
  * hierarchy directly — no accessibility service. It can dump the visible
  * elements of the current screen (including dialog / popup-menu windows,
  * which are separate window roots), tap / long-press by text, index or
@@ -40,10 +40,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * for the screen to change. Every action is verified by re-dumping the
  * screen afterwards and reporting whether it changed.
  *
- * All methods block the calling (agent) thread and run the actual view
+ * All methods block the calling tool thread and run the actual view
  * work on the UI thread.
  */
-public class VeloAiUi {
+public class VeloUiControl {
 
     private static final int MAX_ELEMENTS = 140;
     private static final int MAX_TEXT_LEN = 160;
@@ -93,7 +93,6 @@ public class VeloAiUi {
         for (int attempt = 0; attempt < 4; attempt++) {
             attempts++;
             screen = runUi(() -> {
-                VeloAiBubble.dismissPopup();
                 List<El> elements = collectElements();
                 lastElements = elements;
                 JSONObject json = screenJson(elements, cap);
@@ -139,7 +138,6 @@ public class VeloAiUi {
             throws Exception {
         String before = currentSignature();
         JSONObject action = runUi(() -> {
-            VeloAiBubble.dismissPopup();
             El target = null;
             if (index >= 0) {
                 List<El> cached = lastElements;
@@ -222,7 +220,6 @@ public class VeloAiUi {
         final int duration = durationMs <= 0 ? 350
                 : Math.min(durationMs, 3000);
         JSONObject action = runUi(() -> {
-            VeloAiBubble.dismissPopup();
             View root = topRoot();
             if (root == null) {
                 throw new Exception("app window is not open");
@@ -303,7 +300,6 @@ public class VeloAiUi {
         final String value = text;
         String before = currentSignature();
         JSONObject action = runUi(() -> {
-            VeloAiBubble.dismissPopup();
             EditText target = findInputField();
             if (target == null) {
                 throw new Exception("no input field on screen; tap the "
@@ -551,13 +547,6 @@ public class VeloAiUi {
             return;
         }
         if (view.getVisibility() != View.VISIBLE || view.getAlpha() <= 0f) {
-            return;
-        }
-        // Never list (or tap) the Velo-AI bubble itself.
-        CharSequence descCs = view.getContentDescription();
-        String desc = descCs == null ? "" : descCs.toString().trim();
-        if ("Velo-AI".equals(desc) && view.getWidth() < 300
-                && view.getHeight() < 300) {
             return;
         }
         int[] loc = new int[2];

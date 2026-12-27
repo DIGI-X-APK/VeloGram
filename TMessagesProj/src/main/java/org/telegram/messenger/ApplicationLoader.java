@@ -376,18 +376,20 @@ public class ApplicationLoader extends Application {
         AndroidUtilities.runOnUIThread(() -> Utilities.globalQueue.postRunnable(
                 () -> org.telegram.utils.twidget.WidgetSandboxSession.prewarmEngine(applicationContext)), 3000);
 
-        // [VELO-AI] Re-apply the saved bubble preference on every app start
-        // (velo27: the old in-app settings page is gone; the web panel owns
-        // the toggles now, the bubble simply re-reads its preference).
+        // One-time cleanup of the removed assistant's local data.
         try {
-            tw.nekomimi.nekogram.settings.VeloAiBubble.refreshVisibility();
+            if (tw.nekomimi.nekogram.settings.VeloMcpConfig
+                    .needsLegacyCleanup()) {
+                tw.nekomimi.nekogram.settings.VeloRuntime
+                        .cleanupLegacyVirtualChat();
+            }
         } catch (Throwable e) {
             FileLog.e(e);
         }
         // [VELO-MCP] velo27: if the web/MCP server was left on, bring it
         // back after a process restart instead of dying silently.
         try {
-            if (tw.nekomimi.nekogram.settings.VeloAiConfig.isMcpEnabled()
+            if (tw.nekomimi.nekogram.settings.VeloMcpConfig.isMcpEnabled()
                     && !tw.nekomimi.nekogram.settings.VeloMcpServer.isRunning()) {
                 tw.nekomimi.nekogram.settings.VeloMcpService.start(
                         applicationContext);

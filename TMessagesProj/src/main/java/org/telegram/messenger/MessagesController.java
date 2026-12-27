@@ -7425,7 +7425,16 @@ public class MessagesController extends BaseController implements NotificationCe
                         } else {
                             oldChat.flags = oldChat.flags & ~1073741824;
                         }
-                        getNotificationCenter().postNotificationName(NotificationCenter.chatSwitchedForum, chat.id, chat.forum, chat.forum_tabs, chat.forum_sidebar);
+                        final int switchedChatId = chat.id;
+                        final boolean switchedForum = chat.forum;
+                        final String switchedTabs = chat.forum_tabs;
+                        final String switchedSidebar = chat.forum_sidebar;
+                        Runnable notifySwitched = () -> getNotificationCenter().postNotificationName(NotificationCenter.chatSwitchedForum, switchedChatId, switchedForum, switchedTabs, switchedSidebar);
+                        if (Looper.myLooper() == Looper.getMainLooper()) {
+                            notifySwitched.run();
+                        } else {
+                            AndroidUtilities.runOnUIThread(notifySwitched);
+                        }
                     }
                 }
             } else {

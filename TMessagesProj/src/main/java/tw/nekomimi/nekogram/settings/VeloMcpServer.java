@@ -45,7 +45,7 @@ import java.util.concurrent.TimeoutException;
  * pool and the single MCP tool thread.
  *
  * Every /mcp request requires "Authorization: Bearer <token>" where
- * the token is generated on the phone (VeloAiConfig) and stored only
+ * the token is generated on the phone (VeloMcpConfig) and stored only
  * in app-private preferences. The server is OFF unless the user
  * enables it in settings; while enabled a foreground service
  * (VeloMcpService) keeps it alive.
@@ -98,8 +98,12 @@ public class VeloMcpServer {
         webExecutor = lane("VeloWeb", 12);
         commandLane = lane("VeloCmd", 16);
         mediaLane = lane("VeloMedia", 12);
-        longPollLane = lane("VeloPoll", 8);
-        mcpLane = lane("VeloMcpWait", 4);
+        longPollLane = lane("VeloPoll", 12);
+        // wait_changes, media/avatar and clone-forward calls all run on
+        // this lane. Give it enough headroom that a few slow long-polls
+        // or remote apps can never make initialize/ping/tools/call look
+        // dead to an MCP client.
+        mcpLane = lane("VeloMcpWait", 12);
     }
 
     // ------------------------------------------------------------------
@@ -111,13 +115,19 @@ public class VeloMcpServer {
             return;
         }
         lastError = "";
+        // velo41: the main app is the LAN hub (0.0.0.0, token); clones
+        // bind loopback only (127.0.0.1, no token) and are reached
+        // through the hub.
+        final String host = VeloMcpHub.isHub() ? "0.0.0.0" : "127.0.0.1";
         // Synchronous bind check so "port already in use" is reported
         // exactly like before, instead of failing silently in CIO.
-        try (ServerSocket probe = new ServerSocket(VeloAiConfig.MCP_PORT)) {
+        try (ServerSocket probe = new ServerSocket()) {
             probe.setReuseAddress(true);
+            probe.bind(new java.net.InetSocketAddress(host,
+                    VeloMcpConfig.MCP_PORT));
         } catch (IOException e) {
             lastError = e.getMessage() == null ? "could not bind port "
-                    + VeloAiConfig.MCP_PORT : e.getMessage();
+                    + VeloMcpConfig.MCP_PORT : e.getMessage();
             throw e;
         }
         VeloMcpServer server = new VeloMcpServer();
@@ -125,12 +135,12 @@ public class VeloMcpServer {
             VeloRouter router = new VeloRouter(
                     server.toolExecutor, server.webExecutor);
             server.httpServer = VeloHttpServer.start(
-                    VeloAiConfig.MCP_PORT, router,
+                    host, VeloMcpConfig.MCP_PORT, router,
                     server.commandLane, server.mediaLane,
                     server.longPollLane, server.mcpLane);
         } catch (Throwable e) {
             lastError = e.getMessage() == null ? "could not bind port "
-                    + VeloAiConfig.MCP_PORT : e.getMessage();
+                    + VeloMcpConfig.MCP_PORT : e.getMessage();
             server.shutdownLanes();
             if (e instanceof IOException) {
                 throw (IOException) e;
@@ -253,15 +263,19 @@ public class VeloMcpServer {
             // clients after initialize) is accepted and ignored — never a
             // reason to reject a request.
             Map<String, String> headers = session.getHeaders();
-            String auth = headers.get("authorization");
-            String expected = "Bearer " + VeloAiConfig.getMcpToken();
-            if (auth == null || !constantTimeEquals(auth, expected)) {
-                return jsonResponse(VeloHttp.Status.UNAUTHORIZED,
-                        rpcError(null, -32001,
-                                "unauthorized: missing or wrong MCP token "
-                                        + "(Authorization: Bearer <token> required)"),
-                        null);
+            if (VeloMcpHub.isHub()) {
+                String auth = headers.get("authorization");
+                String expected = "Bearer " + VeloMcpConfig.getMcpToken();
+                if (auth == null || !constantTimeEquals(auth, expected)) {
+                    return jsonResponse(VeloHttp.Status.UNAUTHORIZED,
+                            rpcError(null, -32001,
+                                    "unauthorized: missing or wrong MCP token "
+                                            + "(Authorization: Bearer <token> required)"),
+                            null);
+                }
             }
+            // velo41: clones bind 127.0.0.1 only and accept no token
+            // (reachable only from inside the phone, through the hub).
             if (!VeloHttp.Method.POST.equals(session.getMethod())) {
                 return jsonResponse(VeloHttp.Status.METHOD_NOT_ALLOWED,
                         rpcError(null, -32600,
@@ -274,7 +288,7 @@ public class VeloMcpServer {
                         rpcError(null, -32600, "unknown endpoint: " + uri),
                         null);
             }
-            if (!VeloAiConfig.isMcpEnabled()) {
+            if (!VeloMcpConfig.isMcpEnabled()) {
                 return jsonResponse(VeloHttp.Status.SERVICE_UNAVAILABLE,
                         rpcError(null, -32002,
                                 "MCP server is off. Enable it in the web "
@@ -326,9 +340,19 @@ public class VeloMcpServer {
                     result.put("serverInfo", serverInfo);
                     result.put("instructions",
                             "VeloGram on the user's phone. Start with "
-                            + "velo_status, then list_accounts (used=true "
-                            + "marks Used Accounts; used_only=true "
-                            + "filters to them). The "
+                            + "velo_status, then list_accounts (its "
+                            + "groups split matches Velo-Config: used "
+                            + "first, then countries, used never counted "
+                            + "under a country; filter with "
+                            + "used_only=true or group=used|FR|unknown). "
+                            + "On the main app, "
+                            + "list_accounts merges the main app and the "
+                            + "VeloGram 2..6 clones: pass the exact "
+                            + "account value \"main:<slot>\" or "
+                            + "\"c2:<slot>\"..\"c6:<slot>\" to other tools "
+                            + "(a bare number means main; clone calls are "
+                            + "forwarded transparently and a clone that is "
+                            + "closed shows reachable=false in apps[]). The "
                             + "account parameter is stateless per call "
                             + "and never switches the phone's selected "
                             + "account. Dialog ids are phone-side: user "
@@ -358,8 +382,14 @@ public class VeloMcpServer {
                             + "one in-progress flow and the selected "
                             + "account is not switched unless "
                             + "switch_to_account=true; "
-                            + "there are no logout/"
-                            + "delete-account tools. Media and screenshots "
+                            + "to LOG OUT one account: "
+                            + "logout_account{account or phone, "
+                            + "confirm:true} only with the user's "
+                            + "explicit order for that exact account "
+                            + "(account deletion is still not "
+                            + "exposed); "
+                            + "there are no delete-account tools. Media "
+                            + "and screenshots "
                             + "return only to you, never to a chat. Watch "
                             + "for new messages with wait_changes (seq "
                             + "cursor) instead of polling. Errors are "
@@ -390,7 +420,12 @@ public class VeloMcpServer {
                     if ("wait_changes".equals(toolName)
                             || "get_message_media".equals(toolName)
                             || "get_peer_avatar".equals(toolName)
-                            || "velo_status".equals(toolName)) {
+                            || "velo_status".equals(toolName)
+                            || VeloMcpHub.isRemoteAccountCall(callArgs)) {
+                        // velo41: clone-account calls also run on this
+                        // lane so calls to different clones never queue
+                        // behind each other on the hub's single tool
+                        // thread (each clone still serializes its own).
                         return jsonResponse(VeloHttp.Status.OK,
                                 rpcResult(id, VeloMcpTools.callTool(
                                         toolName, callArgs)), sessionId);

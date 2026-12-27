@@ -752,7 +752,7 @@ public class VeloLogin {
         final TLRPC.User user = auth.user;
         final AtomicReference<Throwable> failure =
                 new AtomicReference<>();
-        boolean done = VeloAiTools.runOnUiAndWait(() -> {
+        boolean done = VeloEngine.runOnUiAndWait(() -> {
             try {
                 BackButtonMenuRecent.clearRecentDialogs(slot);
                 PasscodeHelper.removePasscodeForAccount(slot);
@@ -858,7 +858,7 @@ public class VeloLogin {
                 && UserConfig.selectedAccount != slot) {
             final AtomicReference<Throwable> switchFailure =
                     new AtomicReference<>();
-            boolean switchDone = VeloAiTools.runOnUiAndWait(() -> {
+            boolean switchDone = VeloEngine.runOnUiAndWait(() -> {
                 try {
                     if (LaunchActivity.instance == null) {
                         throw new Exception(

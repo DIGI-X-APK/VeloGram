@@ -405,9 +405,7 @@ import tw.nekomimi.nekogram.helpers.remote.EmojiHelper;
 import tw.nekomimi.nekogram.helpers.remote.PagePreviewRulesHelper;
 import tw.nekomimi.nekogram.parts.MessageTransKt;
 import tw.nekomimi.nekogram.settings.NekoSettingsActivity;
-import tw.nekomimi.nekogram.settings.VeloAiController;
-import tw.nekomimi.nekogram.settings.VeloAiDialog;
-import tw.nekomimi.nekogram.settings.VeloWebPanel;
+import tw.nekomimi.nekogram.settings.VeloRuntime;
 import tw.nekomimi.nekogram.transtale.Translator;
 import tw.nekomimi.nekogram.transtale.popupwrapper.LanguageDetector;
 import tw.nekomimi.nekogram.ui.BottomBuilder;
@@ -1856,12 +1854,6 @@ public class ChatActivity extends BaseFragment implements
     private final static int remove_fee = 71;
     private final static int charge_fee = 72;
 
-    // [VELO-AI] Header-menu items shown only in the local-only Velo-AI dialog.
-    private final static int velo_ai_settings = 76;
-    private final static int velo_ai_compact = 77;
-    private final static int velo_ai_clear = 78;
-    private final static int velo_ai_stop = 79;
-
     private final static int chat_menu_topic_create = 73;
     private final static int chat_menu_topics_panel = 75;
 
@@ -3023,16 +3015,6 @@ public class ChatActivity extends BaseFragment implements
                 }
             }
         } else if (userId != 0) {
-            if (userId == VeloAiDialog.VELO_AI_USER_ID) {
-                // [VELO-AI] Local-only fake user: (re)inject/repair it before
-                // resolution so the header can never fall back to
-                // "Deleted Account" after process death or if a deleted
-                // placeholder replaced it in memory.
-                VeloAiDialog.ensureVeloAiUser(currentAccount);
-                // [VELO-AI] Per-account shared-history merge: an account
-                // inactive during the first merge merges on this first open.
-                VeloAiDialog.maybeMigrateSharedHistory(currentAccount);
-            }
             currentUser = getMessagesController().getUser(userId);
             if (currentUser == null) {
                 final MessagesStorage messagesStorage = getMessagesStorage();
@@ -3313,10 +3295,7 @@ public class ChatActivity extends BaseFragment implements
                 if (currentEncryptedChat == null) {
                     getMediaDataController().loadBotKeyboard(MessagesStorage.TopicKey.of(dialog_id, getTopicId()));
                 }
-                if (!isVeloAiDialog()) {
-                    // [VELO-AI] Local-only peer: no server peer-settings request.
-                    getMessagesController().loadPeerSettings(currentUser, currentChat);
-                }
+                getMessagesController().loadPeerSettings(currentUser, currentChat);
 
                 if (startLoadFromMessageId == 0) {
                     SharedPreferences sharedPreferences = MessagesController.getNotificationsSettings(currentAccount);
@@ -3353,10 +3332,7 @@ public class ChatActivity extends BaseFragment implements
             checkGroupCallJoin(false);
             gotChatInfo();
         } else if (currentUser != null) {
-            if (chatMode != MODE_PINNED && !isVeloAiDialog()) {
-                // [VELO-AI] Local-only peer: loadUserInfo would escalate to a
-                // server full-user request for a user that does not exist
-                // there; its result must never replace the fake user.
+            if (chatMode != MODE_PINNED) {
                 getMessagesController().loadUserInfo(currentUser, true, classGuid, startLoadFromMessageId);
             }
             loadInfo = userInfo == null;
@@ -3381,7 +3357,7 @@ public class ChatActivity extends BaseFragment implements
         }
 
         if (chatMode == 0) {
-            if (userId != 0 && currentUser.bot && userId != VeloAiDialog.VELO_AI_USER_ID) {
+            if (userId != 0 && currentUser.bot) {
                 AndroidUtilities.runOnUIThread(()-> getMediaDataController().loadBotInfo(userId, userId, true, classGuid));
             } else if (chatInfo instanceof TLRPC.TL_chatFull) {
                 for (int a = 0; a < chatInfo.participants.participants.size(); a++) {
@@ -3548,21 +3524,7 @@ public class ChatActivity extends BaseFragment implements
         firstMessagesLoaded = true;
         final Runnable load = () -> {
             waitingForLoad.add(lastLoadIndex);
-            if (isVeloAiDialog() && chatMode == MODE_DEFAULT) {
-                // [VELO-AI] Local-only dialog: load the full history straight
-                // from the on-device DB (load_type 0 = newest by date,
-                // regardless of unread state, including legacy negative-id
-                // messages). The normal LOAD_FROM_UNREAD first load can
-                // return zero rows for this dialog and then fall through to
-                // a server history request for a peer that does not exist,
-                // leaving an empty chat. forceNoReload makes
-                // processLoadedMessages always post the cache result, even
-                // when the history is still empty.
-                VeloAiDialog.ensureVeloAiUser(currentAccount);
-                getMessagesController().forceNoReload(dialog_id, MODE_DEFAULT);
-                getMessagesController().forceNoReload(dialog_id, MODE_SCHEDULED);
-                getMessagesController().loadMessages(dialog_id, 0, false, 500, 0, 0, true, 0, classGuid, 0, 0, MODE_DEFAULT, 0, 0, lastLoadIndex++, false);
-            } else if (chatMode == MODE_SEARCH) {
+            if (chatMode == MODE_SEARCH) {
                 HashtagSearchController.getInstance(currentAccount).searchHashtag(searchingHashtag, classGuid, searchType, lastLoadIndex++);
             } else if (startLoadFromDate != 0) {
                 getMessagesController().loadMessages(dialog_id, mergeDialogId, false, 30, 0, startLoadFromDate, true, 0, classGuid, 4, 0, chatMode, threadMessageId, replyMaxReadId, lastLoadIndex++, isTopic);
@@ -3581,7 +3543,7 @@ public class ChatActivity extends BaseFragment implements
                     getMessagesController().loadMessages(dialog_id, mergeDialogId, loadInfo, initialMessagesSize, startLoadFromMessageId, 0, true, 0, classGuid, 2, 0, chatMode, threadMessageId, replyMaxReadId, lastLoadIndex++, isTopic);
                 }
             }
-            if ((chatMode == 0 || chatMode == MODE_SAVED && getSavedDialogId() == getUserConfig().getClientUserId()) && (!isThreadChat() || isTopic) && !isVeloAiDialog()) {
+            if ((chatMode == 0 || chatMode == MODE_SAVED && getSavedDialogId() == getUserConfig().getClientUserId()) && (!isThreadChat() || isTopic)) {
                 waitingForLoad.add(lastLoadIndex);
                 getMessagesController().loadMessages(dialog_id, mergeDialogId, false, 1, 0, 0, true, 0, classGuid, 2, 0, MODE_SCHEDULED, chatMode == MODE_SAVED ? 0 : threadMessageId, replyMaxReadId, lastLoadIndex++, isTopic);
             }
@@ -4109,30 +4071,6 @@ public class ChatActivity extends BaseFragment implements
                             finishFragment();
                         }
                     }
-                } else if (id == velo_ai_settings) {
-                    // [VELO-AI] Local-only dialog: settings live in the web
-                    // panel now (velo27); open it in the browser.
-                    VeloWebPanel.openInBrowser(getParentActivity());
-                } else if (id == velo_ai_stop) {
-                    // [VELO-AI] velo24 real stop: disconnects the in-flight
-                    // request and drops queued turns.
-                    boolean stopped = VeloAiController.getInstance().stop();
-                    if (getParentActivity() != null) {
-                        Toast.makeText(getParentActivity(),
-                                stopped ? "⏹ در حال توقف…" : "ایجنت الان کاری نمی‌کنه.",
-                                Toast.LENGTH_SHORT).show();
-                    }
-                } else if (id == velo_ai_compact) {
-                    // [VELO-AI] Local-only dialog: ask the model to summarise the memory.
-                    String error = VeloAiController.getInstance().compactHistory();
-                    if (error != null && getParentActivity() != null) {
-                        Toast.makeText(getParentActivity(), error, Toast.LENGTH_LONG).show();
-                    }
-                } else if (id == velo_ai_clear) {
-                    // [VELO-AI] Local-only dialog: wipe the local chat and the agent memory.
-                    VeloAiController.getInstance().clearHistory();
-                    VeloAiDialog.clearHistory(currentAccount);
-                    veloAiClearMessages();
                 } else if (id == view_as_topics) {
                     if (getUserConfig().getClientUserId() == dialog_id) {
                         getMessagesController().setSavedViewAs(true);
@@ -4591,12 +4529,6 @@ public class ChatActivity extends BaseFragment implements
         avatarContainer = new ChatAvatarContainer(context, this, currentEncryptedChat != null, themeDelegate) {
             @Override
             protected boolean onAvatarClick() {
-                if (isVeloAiDialog()) {
-                    // [VELO-AI] The fake user has no profile: open the web
-                    // panel instead (velo27).
-                    VeloWebPanel.openInBrowser(getParentActivity());
-                    return true;
-                }
                 if (currentUser != null && currentUser.linked_community_id != 0) {
                     showDialog(new CommunitySheet(ChatActivity.this, currentUser.linked_community_id));
                     return true;
@@ -5019,21 +4951,6 @@ public class ChatActivity extends BaseFragment implements
         if (currentChat != null && forumTopic != null && chatMode == 0) {
             closeTopicItem = headerItem.lazilyAddSubItem(topic_close, R.drawable.msg_topic_close, LocaleController.getString(R.string.CloseTopic));
             closeTopicItem.setVisibility(currentChat != null && ChatObject.canManageTopic(currentAccount, currentChat, forumTopic) && forumTopic != null && !forumTopic.closed ? View.VISIBLE : View.GONE);
-        }
-        // [VELO-AI] Local-only assistant dialog: own menu items, hide server-bound ones.
-        if (isVeloAiDialog() && headerItem != null) {
-            headerItem.lazilyAddSubItem(velo_ai_settings, R.drawable.msg_settings, "Web panel");
-            headerItem.lazilyAddSubItem(velo_ai_stop, R.drawable.msg_cancel, "Stop agent");
-            headerItem.lazilyAddSubItem(velo_ai_compact, R.drawable.msg_recent, "Compact memory");
-            headerItem.lazilyAddSubItem(velo_ai_clear, R.drawable.msg_delete, "Clear history");
-            headerItem.hideSubItem(clear_history);
-            headerItem.hideSubItem(delete_chat);
-            headerItem.hideSubItem(share_contact);
-            headerItem.hideSubItem(call);
-            headerItem.hideSubItem(video_call);
-            headerItem.hideSubItem(bot_help);
-            headerItem.hideSubItem(bot_settings);
-            headerItem.hideSubItem(report);
         }
         menu.setVisibility(inMenuMode ? View.GONE : View.VISIBLE);
 
@@ -8682,10 +8599,6 @@ public class ChatActivity extends BaseFragment implements
         updateSideButtonsForAttach();
         chatActivityEnterView.setInAppInsetsController(windowInsetsStateHolder);
         chatActivityEnterView.setDialogId(dialog_id, currentAccount);
-        // [VELO-AI] Local-only assistant dialog: always show the send button, never the mic.
-        if (isVeloAiDialog()) {
-            chatActivityEnterView.setForceShowSendButton(true, false);
-        }
         if (chatInfo != null) {
             chatActivityEnterView.setChatInfo(chatInfo);
         }
@@ -9117,7 +9030,7 @@ public class ChatActivity extends BaseFragment implements
         bottomChannelButtonsLayout.getContainer().addView(bottomOverlayStartButton, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 38, Gravity.CENTER, 3, 3, 3, 3));
         bottomChannelButtonsLayout.makeViewWrapContent(bottomOverlayStartButton);
 
-        if (currentUser != null && currentUser.bot && currentUser.id != UserObject.VERIFY && !UserObject.isDeleted(currentUser) && !UserObject.isReplyUser(currentUser) && !isInScheduleMode() && chatMode != MODE_PINNED && chatMode != MODE_SAVED && !isReport() && !isVeloAiDialog()) {
+        if (currentUser != null && currentUser.bot && currentUser.id != UserObject.VERIFY && !UserObject.isDeleted(currentUser) && !UserObject.isReplyUser(currentUser) && !isInScheduleMode() && chatMode != MODE_PINNED && chatMode != MODE_SAVED && !isReport()) {
             bottomOverlayStartButton.setVisibility(View.VISIBLE);
             bottomChannelButtonsLayout.setVisibility(View.VISIBLE);
         }
@@ -9206,7 +9119,7 @@ public class ChatActivity extends BaseFragment implements
                 }
             } else if (UserObject.isReplyUser(currentUser)) {
                 toggleMute(true);
-            } else if (currentUser != null && currentUser.bot && botUser != null && !isVeloAiDialog()) {
+            } else if (currentUser != null && currentUser.bot && botUser != null) {
                 if (botUser.length() != 0) {
                     getMessagesController().sendBotStart(currentUser, botUser);
                 } else {
@@ -15368,11 +15281,9 @@ public class ChatActivity extends BaseFragment implements
                     loading = true;
                     waitingForLoad.add(lastLoadIndex);
                     if (messagesByDays.size() != 0) {
-                        // [VELO-AI] Local-only dialog: always page from cache,
-                        // never from the server.
-                        getMessagesController().loadMessages(dialog_id, mergeDialogId, false, 50, maxMessageId[0], 0, !cacheEndReached[0] || isVeloAiDialog(), minDate[0], classGuid, 0, 0, chatMode, threadMessageId, replyMaxReadId, lastLoadIndex++, isTopic);
+                        getMessagesController().loadMessages(dialog_id, mergeDialogId, false, 50, maxMessageId[0], 0, !cacheEndReached[0], minDate[0], classGuid, 0, 0, chatMode, threadMessageId, replyMaxReadId, lastLoadIndex++, isTopic);
                     } else {
-                        getMessagesController().loadMessages(dialog_id, mergeDialogId, false, 50, 0, 0, !cacheEndReached[0] || isVeloAiDialog(), minDate[0], classGuid, 0, 0, chatMode, threadMessageId, replyMaxReadId, lastLoadIndex++, isTopic);
+                        getMessagesController().loadMessages(dialog_id, mergeDialogId, false, 50, 0, 0, !cacheEndReached[0], minDate[0], classGuid, 0, 0, chatMode, threadMessageId, replyMaxReadId, lastLoadIndex++, isTopic);
                     }
                 } else if (mergeDialogId != 0 && !endReached[1]) {
                     loading = true;
@@ -21496,23 +21407,6 @@ public class ChatActivity extends BaseFragment implements
         }
     }
 
-    // [VELO-AI] The Velo-AI conversation is a local-only fake-bot dialog.
-    private boolean isVeloAiDialog() {
-        return dialog_id == VeloAiDialog.VELO_AI_USER_ID;
-    }
-
-    // [VELO-AI] Clear the open chat list in memory (the on-device DB and the
-    // JSON agent history are cleared separately by the caller).
-    private void veloAiClearMessages() {
-        messages.clear();
-        messagesDict[0].clear();
-        messagesDict[1].clear();
-        messagesByDays.clear();
-        if (chatAdapter != null) {
-            chatAdapter.notifyDataSetChanged();
-        }
-    }
-
     private void updateBotButtons() {
         if (headerItem == null || currentUser == null || currentEncryptedChat != null || !currentUser.bot) {
             return;
@@ -21603,11 +21497,6 @@ public class ChatActivity extends BaseFragment implements
     public void checkAndUpdateAvatar() {
         if (isTopic) {
             return;
-        }
-        if (isVeloAiDialog()) {
-            // [VELO-AI] Never let a deleted/empty placeholder replace the
-            // fake user in the header.
-            currentUser = VeloAiDialog.ensureVeloAiUser(currentAccount);
         }
         if (currentUser != null) {
             TLRPC.User user = getMessagesController().getUser(currentUser.id);
@@ -23441,9 +23330,7 @@ public class ChatActivity extends BaseFragment implements
             createUnreadMessageAfterId = 0;
         }
 
-        // [VELO-AI] Local-only dialog: an empty cache result is final, do not
-        // wait for (or request) server history that can never exist.
-        final boolean waitForMoreMessages = isCache && load_type != 1 && messages.isEmpty() && !endReached[0] && mergeDialogId == 0 && currentEncryptedChat == null && !chatAdapter.isFiltered && !isVeloAiDialog();
+        final boolean waitForMoreMessages = isCache && load_type != 1 && messages.isEmpty() && !endReached[0] && mergeDialogId == 0 && currentEncryptedChat == null && !chatAdapter.isFiltered;
         if (load_type == 1) {
             if (!chatWasReset && messArr.size() != count && (!isCache || currentEncryptedChat != null || forwardEndReached[loadIndex])) {
                 forwardEndReached[loadIndex] = true;
@@ -23488,10 +23375,7 @@ public class ChatActivity extends BaseFragment implements
         } else {
             if (messArr.size() < count && load_type != 3 && load_type != 4) {
                 if (isCache) {
-                    if (currentEncryptedChat != null || loadIndex == 1 && mergeDialogId != 0 && isEnd || isVeloAiDialog() && loadIndex == 0) {
-                        // [VELO-AI] Cache is the whole history for the
-                        // local-only dialog; mark the end so scroll paging
-                        // never falls through to a server load.
+                    if (currentEncryptedChat != null || loadIndex == 1 && mergeDialogId != 0 && isEnd) {
                         endReached[loadIndex] = true;
                     }
                     if (load_type != 2) {
@@ -23703,7 +23587,7 @@ public class ChatActivity extends BaseFragment implements
                 }
             }
         }
-        if (messages.isEmpty() && currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null && !UserObject.isBotForum(currentUser) && !isVeloAiDialog()) {
+        if (messages.isEmpty() && currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null && !UserObject.isBotForum(currentUser)) {
             botUser = "";
             updateBottomOverlay();
         }
@@ -23870,15 +23754,6 @@ public class ChatActivity extends BaseFragment implements
                 messageEnterTransitionContainer.invalidate();
             }
         } else if (id == NotificationCenter.loadingMessagesFailed) {
-            if (isVeloAiDialog()) {
-                // [VELO-AI] Local-only dialog: a failed load must not leave
-                // the chat stuck in its loading state.
-                loading = false;
-                loadingForward = false;
-                firstLoading = false;
-                endReached[0] = true;
-                cacheEndReached[0] = true;
-            }
             if ((Integer) args[0] == classGuid && args[2] instanceof TLRPC.TL_error) {
                 TLRPC.TL_error e = (TLRPC.TL_error) args[2];
                 if ("FROZEN_METHOD_INVALID".equals(e.text)) {
@@ -23987,11 +23862,6 @@ public class ChatActivity extends BaseFragment implements
                 chatActivityEnterView.updateSendButtonPaid();
             }
         } else if (id == NotificationCenter.updateInterfaces) {
-            if (isVeloAiDialog()) {
-                // [VELO-AI] Repair the fake user before any title/avatar
-                // refresh reads it back from MessagesController.
-                currentUser = VeloAiDialog.ensureVeloAiUser(currentAccount);
-            }
             int updateMask = (Integer) args[0];
             if ((updateMask & MessagesController.UPDATE_MASK_NAME) != 0 || (updateMask & MessagesController.UPDATE_MASK_CHAT_NAME) != 0 || (updateMask & MessagesController.UPDATE_MASK_EMOJI_STATUS) != 0) {
                 if (currentChat != null) {
@@ -30085,7 +29955,7 @@ public class ChatActivity extends BaseFragment implements
                     bottomOverlayChatText.setText(LocaleController.getString(R.string.ChannelUnmuteNoCaps), true);
                 }
                 showBottomOverlayProgress(false, true);
-            } else if (botUser != null && currentUser.bot && !UserObject.isDeleted(currentUser) && !isVeloAiDialog()) {
+            } else if (botUser != null && currentUser.bot && !UserObject.isDeleted(currentUser)) {
                 if (bottomOverlayStartButton != null) {
                     bottomOverlayStartButton.setVisibility(View.VISIBLE);
                 }
@@ -30218,7 +30088,7 @@ public class ChatActivity extends BaseFragment implements
                 chatActivityEnterView.setVisibility(View.INVISIBLE);
             } else if (chatMode == MODE_PINNED ||
                     currentChat != null && (!ChatObject.isMonoForum(currentChat) || !isSubscriberSuggestions) && ((ChatObject.isNotInChat(currentChat) && !UserObject.isBotForum(currentUser) || !ChatObject.canWriteToChat(currentChat)) && (currentChat.join_to_send || !isThreadChat() || ChatObject.isForum(currentChat)) || forumTopic != null && forumTopic.closed && !ChatObject.canManageTopic(currentAccount, currentChat, forumTopic) || shouldDisplaySwipeToLeftToReplyInForum()) ||
-                    currentUser != null && !isVeloAiDialog() && (UserObject.isDeleted(currentUser) || userBlocked || UserObject.isReplyUser(currentUser))) {
+                    currentUser != null && (UserObject.isDeleted(currentUser) || userBlocked || UserObject.isReplyUser(currentUser))) {
                 if (chatActivityEnterView.isEditingMessage()) {
                     chatActivityEnterView.setVisibility(View.VISIBLE);
                     // AndroidUtilities.updateViewShow(bottomChannelButtonsLayout, false, false, true);
@@ -32022,9 +31892,13 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onResume() {
         super.onResume();
+        try {
+            VeloRuntime.getInstance().captureCurrentChat();
+        } catch (Throwable ignored) {
+        }
         checkShowBlur(false);
         activityResumeTime = System.currentTimeMillis();
-        if (wasPaused && currentUser != null && currentUser.bot && chatMode == MODE_DEFAULT && !isVeloAiDialog()) {
+        if (wasPaused && currentUser != null && currentUser.bot && chatMode == MODE_DEFAULT) {
             // the chat was kept open (back stack, app in background): the bot's description is not pushed by the server
             getMessagesController().reloadFullUserIfOutdated(currentUser, classGuid, 5000);
         }

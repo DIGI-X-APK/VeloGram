@@ -160,7 +160,7 @@ import tw.nekomimi.nekogram.helpers.remote.ExtendedHelper;
 import tw.nekomimi.nekogram.session.SessionQr;
 import tw.nekomimi.nekogram.settings.IaSettingsActivity;
 import tw.nekomimi.nekogram.settings.NekoSettingsActivity;
-import tw.nekomimi.nekogram.settings.VeloAiDialog;
+import tw.nekomimi.nekogram.settings.VeloAccountSearchActivity;
 import tw.nekomimi.nekogram.settings.VeloMcpServer;
 import tw.nekomimi.nekogram.settings.VeloWebPanel;
 import tw.nekomimi.nekogram.utils.AlertUtil;
@@ -296,8 +296,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                     }
                 } else if (id == 2) {
                     presentSettingFragment(new LogoutActivity());
-                } else if (ExtendedHelper.getInstance().hasExtended(false) && id == 4) {
+                } else if (id == 4 && ExtendedHelper.getInstance().hasExtended(false)) {
                     SessionQr.exportSession(SettingsActivity.this);
+                } else if (id == 5) {
+                    presentSettingFragment(new VeloAccountSearchActivity());
                 }
             }
         });
@@ -332,6 +334,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         otherItem.setContentDescription(getString(R.string.AccDescrMoreOptions));
         otherItem.addSubItem(2, R.drawable.msg_leave, getString(R.string.LogOut));
         if (ExtendedHelper.getInstance().hasExtended(false)) otherItem.addSubItem(4, R.drawable.msg_qrcode, getString(R.string.ExportSession));
+        ActionBarMenuItem accountSearchItem = menu.addItem(5, R.drawable.msg_user_search);
+        accountSearchItem.setContentDescription("Search account by phone");
 
         search = new ProfileActivity.SearchAdapter(this, context) {
             @Override
@@ -817,14 +821,22 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         }
 
         if (accountNumbers.size() > 0) {
-            items.add(UItem.asHeader(getString(R.string.SettingsAccounts)));
             final boolean accountsCollapsed = MainTabsActivity.isAccountListCollapsed();
             if (accountNumbers.size() > COLLAPSED_ACCOUNT_COUNT) {
-                items.add(UItem.asShadowCollapseButton(
-                                ACCOUNT_COLLAPSE_ID,
-                                getString(accountsCollapsed ? R.string.ShowMore : R.string.ShowLess))
-                        .setCollapsed(accountsCollapsed)
-                        .onBind(view -> ((CollapseTextCell) view).setCentered(true)));
+                // Show more / Show less sits on the Accounts section header
+                // itself (Telegram gray-section style), so it never splits the
+                // header from the account list or floats above the card.
+                items.add(UItem.asGraySection(
+                        getString(R.string.SettingsAccounts),
+                        getString(accountsCollapsed
+                                ? R.string.ShowMore : R.string.ShowLess),
+                        v -> {
+                            MainTabsActivity.setAccountListCollapsed(
+                                    !MainTabsActivity.isAccountListCollapsed());
+                            listView.adapter.update(true);
+                        }));
+            } else {
+                items.add(UItem.asHeader(getString(R.string.SettingsAccounts)));
             }
             final int accountsCount = accountsCollapsed
                     ? Math.min(COLLAPSED_ACCOUNT_COUNT, accountNumbers.size())
@@ -834,15 +846,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 items.add(AccountCell.Factory.of(i, accountNumbers.get(i)));
             }
             adapter.reorderSectionEnd();
-            if (accountNumbers.size() > COLLAPSED_ACCOUNT_COUNT) {
-                items.add(UItem.asShadowCollapseButton(
-                                ACCOUNT_COLLAPSE_ID,
-                                getString(accountsCollapsed ? R.string.ShowMore : R.string.ShowLess))
-                        .setCollapsed(accountsCollapsed)
-                        .onBind(view -> ((CollapseTextCell) view).setCentered(true)));
-            } else {
-                items.add(UItem.asShadow(null));
-            }
+            items.add(UItem.asShadow(null));
         }
 
         final boolean walletAbove = getConnectionsManager().getCurrentTime() - 1791538462 < 4 * 7 * 24 * 60 * 60;
@@ -854,9 +858,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
         items.add(SettingCell.Factory.of(100, 0xFF1BA4ED, 0xFF1488E1, R.drawable.msg_settings, getString(R.string.N_Config)));
         items.add(SettingCell.Factory.of(101, 0xFF1BA4ED, 0xFF1488E1, R.drawable.msg_settings, "Velo-Config"));
-        // velo27: the Velo-AI settings page moved to the web panel. This
-        // single clean row is the only in-app entry point: tap starts the
-        // server (if off) and copies the panel address.
+        // velo27: MCP/web panel settings live in the web panel. This single
+        // row is the in-app entry point: tap starts the server (if off) and
+        // opens the panel address.
         items.add(SettingCell.Factory.of(102, 0xFF1BA4ED, 0xFF1488E1, R.drawable.msg_settings, "Web panel", null,
                 VeloMcpServer.isRunning() ? VeloWebPanel.panelUrl() : "tap to start"));
         items.add(UItem.asShadow(null));

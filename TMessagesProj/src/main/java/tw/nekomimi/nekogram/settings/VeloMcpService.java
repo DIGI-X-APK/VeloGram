@@ -43,10 +43,28 @@ public class VeloMcpService extends Service {
     // dies, so the battery cost exists only while the user keeps it on.
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
+    private static volatile boolean serviceAlive;
 
     public static void start(Context context) {
         ContextCompat.startForegroundService(context,
                 new Intent(context, VeloMcpService.class));
+    }
+
+    /**
+     * Called when the app UI comes back to foreground. If MCP is enabled
+     * but the service/HTTP server died while this process stayed alive
+     * (onTimeout, system destroy, server crash), start it again instead of
+     * leaving MCP dead until a manual toggle or Force Stop.
+     */
+    public static void ensureRunning(Context context) {
+        try {
+            if (context != null && VeloMcpConfig.isMcpEnabled()
+                    && (!serviceAlive || !VeloMcpServer.isRunning())) {
+                start(context);
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
     }
 
     public static void stop(Context context) {
@@ -62,10 +80,12 @@ public class VeloMcpService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        serviceAlive = true;
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        serviceAlive = true;
         String error = null;
         try {
             if (!VeloMcpServer.isRunning()) {
@@ -167,6 +187,7 @@ public class VeloMcpService extends Service {
 
     @Override
     public void onDestroy() {
+        serviceAlive = false;
         releaseLocks();
         VeloMcpServer.stopServer();
         try {
@@ -190,15 +211,23 @@ public class VeloMcpService extends Service {
         builder.setContentTitle("VeloGram MCP server");
         if (!VeloMcpServer.isRunning()) {
             builder.setContentText(startError == null
-                    ? "Stopped (port " + VeloAiConfig.MCP_PORT + " unavailable)"
+                    ? "Stopped (port " + VeloMcpConfig.MCP_PORT + " unavailable)"
                     : "Error: " + startError);
         } else {
-            ArrayList<String> ips = VeloMcpServer.getLocalIpAddresses();
-            StringBuilder sb = new StringBuilder("0.0.0.0:")
-                    .append(VeloAiConfig.MCP_PORT);
-            if (!ips.isEmpty()) {
-                sb.append(" · ").append(ips.get(0)).append(":")
-                        .append(VeloAiConfig.MCP_PORT).append("/mcp");
+            StringBuilder sb = new StringBuilder();
+            if (VeloMcpHub.isHub()) {
+                sb.append("0.0.0.0:").append(VeloMcpConfig.MCP_PORT);
+                ArrayList<String> ips = VeloMcpServer.getLocalIpAddresses();
+                if (!ips.isEmpty()) {
+                    sb.append(" · ").append(ips.get(0)).append(":")
+                            .append(VeloMcpConfig.MCP_PORT).append("/mcp");
+                }
+            } else {
+                // velo41: clones listen on loopback only (no LAN port,
+                // reached through the main app hub).
+                sb.append("127.0.0.1:").append(VeloMcpConfig.MCP_PORT)
+                        .append(" (").append(VeloMcpHub.appTag())
+                        .append(", local only)");
             }
             builder.setContentText(sb.toString());
         }

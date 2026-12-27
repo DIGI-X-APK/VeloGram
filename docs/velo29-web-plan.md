@@ -64,7 +64,7 @@ VeloMcpServer (NanoHTTPD, 0.0.0.0:9010)
    ├── /mcp        MCP, token, unchanged
    ├── /           settings panel, unchanged
    ├── /app        current hand-written UI (kept until the swap lands)
-   └── /api/tg/*   data API → VeloMcpTools.callDataTool → VeloAiTools
+   └── /api/tg/*   data API → VeloMcpTools.callDataTool → VeloEngine
                         ↓
                   MessagesController / MessagesStorage / FileLoader
                   (session + local DB + already-downloaded files)

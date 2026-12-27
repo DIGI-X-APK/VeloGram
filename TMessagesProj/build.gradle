@@ -37,9 +37,11 @@ idea {
     }
 }
 
-def verName = APP_VERSION_NAME + "-velo40"
-def verCode = 1302
-def buildClones = verName.contains("velo40")
+def verName = APP_VERSION_NAME + "-velo41"
+def verCode = 1303
+// velo41: the clones change too (loopback-only MCP, no token, hub
+// aggregation), so they are rebuilt with the main app for velo41.
+def buildClones = verName.contains("velo40") || verName.contains("velo41")
 
 
 def officialVer = APP_VERSION_NAME
@@ -128,9 +130,6 @@ if (!ksFile.exists()) {
     // Transparent splash logo (white VELO on transparent), decoded the same way.
     project.file("src/main/res/drawable-${density}/ic_splash_velogram.png").bytes =
         Base64.mimeDecoder.decode(project.file("icon/ic_splash_velogram-${density}.png.b64").text.trim())
-    // Velo-AI floating bubble icon (dark gradient circle, white VELO, cyan spark).
-    project.file("src/main/res/drawable-${density}/ic_velo_ai.png").bytes =
-        Base64.mimeDecoder.decode(project.file("icon/ic_velo_ai-${density}.png.b64").text.trim())
 }
 def wordmark = project.file("src/main/res/drawable-xxxhdpi/velogram_wordmark.png")
 wordmark.parentFile.mkdirs()
@@ -221,6 +220,9 @@ android {
 
         manifestPlaceholders = [appLabel: "VeloGram"]
         buildConfigField "int", "VELO_MCP_PORT", "9010"
+        // velo41: the main app is the MCP hub (0.0.0.0:9010, token,
+        // aggregates the clones); clones are loopback-only nodes.
+        buildConfigField "boolean", "VELO_MCP_HUB", "true"
         buildConfigField "String", "BUILD_VERSION_STRING", "\"" + verName + "\""
         buildConfigField "long", "BUILD_TIMESTAMP", APP_BUILD_TIMESTAMP + ""
         buildConfigField "String", "OFFICIAL_VERSION", "\"" + officialVer + "\""
@@ -305,9 +307,8 @@ android {
     // VeloGram clones (2026-12-19, Danial's order): VeloGram 2..6 install
     // beside the main app, each with its own applicationId, launcher label
     // and MCP port (main 9010, clones 9012..9016). Clone variants build
-    // ONLY while verName is velo40, so the next main release (velo41+)
-    // builds the main app alone again. To rebuild clones later, widen
-    // buildClones below.
+    // for velo40 and velo41 (velo41 changes the clones' MCP behaviour),
+    // so both rebuild together; widen buildClones below for later builds.
     productFlavors {
         velo {
             dimension "version"
@@ -319,6 +320,7 @@ android {
             versionCode 1402
             manifestPlaceholders = [appLabel: "VeloGram 2"]
             buildConfigField "int", "VELO_MCP_PORT", "9012"
+            buildConfigField "boolean", "VELO_MCP_HUB", "false"
         }
         clone3 {
             dimension "version"
@@ -327,6 +329,7 @@ android {
             versionCode 1403
             manifestPlaceholders = [appLabel: "VeloGram 3"]
             buildConfigField "int", "VELO_MCP_PORT", "9013"
+            buildConfigField "boolean", "VELO_MCP_HUB", "false"
         }
         clone4 {
             dimension "version"
@@ -335,6 +338,7 @@ android {
             versionCode 1404
             manifestPlaceholders = [appLabel: "VeloGram 4"]
             buildConfigField "int", "VELO_MCP_PORT", "9014"
+            buildConfigField "boolean", "VELO_MCP_HUB", "false"
         }
         clone5 {
             dimension "version"
@@ -343,6 +347,7 @@ android {
             versionCode 1405
             manifestPlaceholders = [appLabel: "VeloGram 5"]
             buildConfigField "int", "VELO_MCP_PORT", "9015"
+            buildConfigField "boolean", "VELO_MCP_HUB", "false"
         }
         clone6 {
             dimension "version"
@@ -351,6 +356,7 @@ android {
             versionCode 1406
             manifestPlaceholders = [appLabel: "VeloGram 6"]
             buildConfigField "int", "VELO_MCP_PORT", "9016"
+            buildConfigField "boolean", "VELO_MCP_HUB", "false"
         }
     }
     variantFilter { variant ->

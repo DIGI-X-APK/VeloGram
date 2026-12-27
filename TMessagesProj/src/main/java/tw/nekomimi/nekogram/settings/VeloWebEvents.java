@@ -70,12 +70,25 @@ public class VeloWebEvents {
         }
         VERSIONS.putIfAbsent(account, new AtomicLong(0));
         try {
-            NotificationCenter.NotificationCenterDelegate delegate =
+            final NotificationCenter.NotificationCenterDelegate delegate =
                     (id, acc, args) -> onEvent(id, acc, args);
-            NotificationCenter center =
-                    NotificationCenter.getInstance(account);
-            for (int event : EVENTS) {
-                center.addObserver(delegate, event);
+            // NotificationCenter is main-thread only. Registering from the
+            // HTTP/MCP worker thread races with broadcasts on the UI thread
+            // and can corrupt the observer lists / broadcast counter.
+            boolean done = VeloEngine.runOnUiAndWait(() -> {
+                try {
+                    NotificationCenter center =
+                            NotificationCenter.getInstance(account);
+                    for (int event : EVENTS) {
+                        center.addObserver(delegate, event);
+                    }
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                    throw new RuntimeException(e);
+                }
+            }, 5);
+            if (!done) {
+                OBSERVING.remove(account);
             }
         } catch (Throwable e) {
             OBSERVING.remove(account);

@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class NotificationCenter {
 
@@ -411,7 +412,7 @@ public class NotificationCenter {
 
     private Runnable checkForExpiredNotifications;
 
-    private int broadcasting = 0;
+    private final AtomicInteger broadcasting = new AtomicInteger(0);
 
     private int animationInProgressCount;
     private int animationInProgressPointer = 1;
@@ -697,35 +698,40 @@ public class NotificationCenter {
                 }
             }
         }
-        broadcasting++;
-        ArrayList<NotificationCenterDelegate> objects = observers.get(id);
-        if (objects != null && !objects.isEmpty()) {
-            for (int a = 0; a < objects.size(); a++) {
-                NotificationCenterDelegate obj = objects.get(a);
-                obj.didReceivedNotification(id, currentAccount, args);
-            }
-        }
-        broadcasting--;
-        if (broadcasting == 0) {
-            if (removeAfterBroadcast.size() != 0) {
-                for (int a = 0; a < removeAfterBroadcast.size(); a++) {
-                    int key = removeAfterBroadcast.keyAt(a);
-                    ArrayList<NotificationCenterDelegate> arrayList = removeAfterBroadcast.get(key);
-                    for (int b = 0; b < arrayList.size(); b++) {
-                        removeObserver(arrayList.get(b), key);
-                    }
+        broadcasting.incrementAndGet();
+        try {
+            ArrayList<NotificationCenterDelegate> objects = observers.get(id);
+            if (objects != null && !objects.isEmpty()) {
+                for (int a = 0; a < objects.size(); a++) {
+                    NotificationCenterDelegate obj = objects.get(a);
+                    obj.didReceivedNotification(id, currentAccount, args);
                 }
-                removeAfterBroadcast.clear();
             }
-            if (addAfterBroadcast.size() != 0) {
-                for (int a = 0; a < addAfterBroadcast.size(); a++) {
-                    int key = addAfterBroadcast.keyAt(a);
-                    ArrayList<NotificationCenterDelegate> arrayList = addAfterBroadcast.get(key);
-                    for (int b = 0; b < arrayList.size(); b++) {
-                        addObserverInternal(arrayList.get(b), key);
+        } finally {
+            // Always restore the counter even if an observer throws:
+            // a stuck counter would queue every future addObserver forever
+            // and leave newly opened chats without messagesDidLoad.
+            if (broadcasting.decrementAndGet() == 0) {
+                if (removeAfterBroadcast.size() != 0) {
+                    for (int a = 0; a < removeAfterBroadcast.size(); a++) {
+                        int key = removeAfterBroadcast.keyAt(a);
+                        ArrayList<NotificationCenterDelegate> arrayList = removeAfterBroadcast.get(key);
+                        for (int b = 0; b < arrayList.size(); b++) {
+                            removeObserver(arrayList.get(b), key);
+                        }
                     }
+                    removeAfterBroadcast.clear();
                 }
-                addAfterBroadcast.clear();
+                if (addAfterBroadcast.size() != 0) {
+                    for (int a = 0; a < addAfterBroadcast.size(); a++) {
+                        int key = addAfterBroadcast.keyAt(a);
+                        ArrayList<NotificationCenterDelegate> arrayList = addAfterBroadcast.get(key);
+                        for (int b = 0; b < arrayList.size(); b++) {
+                            addObserverInternal(arrayList.get(b), key);
+                        }
+                    }
+                    addAfterBroadcast.clear();
+                }
             }
         }
     }
@@ -929,7 +935,7 @@ public class NotificationCenter {
                 throw new RuntimeException("addObserver allowed only from MAIN thread");
             }
         }
-        if (broadcasting != 0) {
+        if (broadcasting.get() != 0) {
             ArrayList<NotificationCenterDelegate> arrayList = addAfterBroadcast.get(id);
             if (arrayList == null) {
                 arrayList = new ArrayList<>();
@@ -973,7 +979,7 @@ public class NotificationCenter {
                 throw new RuntimeException("removeObserver allowed only from MAIN thread");
             }
         }
-        if (broadcasting != 0) {
+        if (broadcasting.get() != 0) {
             ArrayList<NotificationCenterDelegate> arrayList = removeAfterBroadcast.get(id);
             if (arrayList == null) {
                 arrayList = new ArrayList<>();

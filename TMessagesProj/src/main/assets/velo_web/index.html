@@ -2,105 +2,120 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VeloGram Panel</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1621">
+<title>VeloGram MCP</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/settings.css">
 </head>
 <body>
-<div class="layout">
-  <aside class="side">
+<div class="bg-glow"></div>
+<div class="wrap">
+  <header class="top">
     <div class="brand">
       <div class="logo">V</div>
-      <div>
-        <div class="brand-name">VeloGram</div>
-        <div class="brand-sub" id="version">…</div>
+      <div class="brand-text">
+        <h1>VeloGram <span class="accent">MCP</span></h1>
+        <div class="sub"><span id="version">…</span><span class="dot-sep">•</span><span id="appTag">…</span></div>
       </div>
-      <div class="dot" id="statusDot" title=""></div>
     </div>
-    <nav class="nav">
-      <button class="nav-btn active" data-page="mcp" type="button">MCP Server</button>
-      <button class="nav-btn" data-page="ai" type="button">Velo-AI</button>
-    </nav>
-    <div class="side-foot">
-      <div class="hint">The Telegram Web UI now runs on your laptop: <code>python3 velo-web/serve.py</code> in the repo.</div>
-      <div id="panelAddr" style="margin-top:10px"></div>
+    <div class="server-pill" id="serverPill">
+      <span class="pulse" id="statusDot"></span>
+      <span id="headerStatus">…</span>
     </div>
-  </aside>
+  </header>
 
-  <main class="main">
-    <!-- MCP page -->
-    <section class="page" id="page-mcp">
-      <h1>MCP Server</h1>
-      <div class="card">
-        <div class="row between">
-          <span>Server</span>
-          <label class="switch"><input type="checkbox" id="mcpEnabled"><span class="track"></span></label>
+  <main class="grid">
+    <section class="card span2">
+      <div class="card-head">
+        <div>
+          <h2>MCP Server</h2>
+          <p class="muted">Model Context Protocol endpoint for VeloGram</p>
         </div>
-        <div class="row between muted"><span>Status</span><span id="mcpStatus">…</span></div>
-        <div class="row between muted"><span>Port</span><span>9010</span></div>
-        <div class="row between"><span>Address</span><span class="addr" id="mcpAddr">…</span></div>
-      </div>
-      <div class="card">
-        <div class="row between">
-          <span>Token</span>
-          <span class="btns">
-            <button class="btn small" id="tokenShow" type="button">Show</button>
-            <button class="btn small" id="tokenCopy" type="button">Copy</button>
-            <button class="btn small danger" id="tokenRegen" type="button">Regenerate</button>
-          </span>
-        </div>
-        <input class="field mono" id="token" type="password" readonly>
-      </div>
-      <div class="card">
-        <div class="row between muted"><span>MCP requests</span><span id="cliCount">0</span></div>
-        <div class="row between muted"><span>Last client</span><span id="cliIp">—</span></div>
-        <div class="row between muted"><span>Last request</span><span id="cliTime">—</span></div>
-      </div>
-    </section>
-
-    <!-- Velo-AI page -->
-    <section class="page hidden" id="page-ai">
-      <h1>Velo-AI</h1>
-      <div class="card">
-        <div class="row between">
-          <span>Enabled</span>
-          <label class="switch"><input type="checkbox" id="aiEnabled"><span class="track"></span></label>
-        </div>
-      </div>
-      <div class="card">
-        <label class="lbl">API base URL<input class="field" id="baseUrl" type="text"></label>
-        <label class="lbl">API key
-          <span class="field-row">
-            <input class="field" id="apiKey" type="password">
-            <button class="btn small" id="keyShow" type="button">Show</button>
-          </span>
+        <label class="switch" title="Enable / disable MCP server">
+          <input type="checkbox" id="mcpEnabled">
+          <span class="track"></span>
         </label>
-        <label class="lbl">Model<input class="field" id="model" type="text"></label>
-        <button class="btn primary" id="aiSave" type="button">Save</button>
       </div>
-      <div class="card">
-        <div class="row between">
-          <span>Floating bubble</span>
-          <label class="switch"><input type="checkbox" id="bubbleOn"><span class="track"></span></label>
+      <div class="kv">
+        <div class="kv-row">
+          <span class="k">Status</span>
+          <span class="v"><span class="badge" id="mcpStatus">…</span></span>
         </div>
-        <div class="row between">
-          <span>Show agent work</span>
-          <label class="switch"><input type="checkbox" id="showWork"><span class="track"></span></label>
+        <div class="kv-row">
+          <span class="k">Port</span>
+          <span class="v mono" id="port">9010</span>
+        </div>
+        <div class="kv-row">
+          <span class="k">MCP endpoint</span>
+          <span class="v addr-list" id="mcpAddr"></span>
+        </div>
+        <div class="kv-row">
+          <span class="k">Panel address</span>
+          <span class="v addr-list" id="panelAddr"></span>
         </div>
       </div>
-      <div class="card">
-        <div class="row between muted"><span>Memory</span><span id="histCount">0 messages</span></div>
-        <div class="row gap">
-          <button class="btn" id="compactBtn" type="button">Compact</button>
-          <button class="btn danger" id="clearBtn" type="button">Clear</button>
+      <div class="error-box hidden" id="lastError"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Access token</h2>
+          <p class="muted">Bearer token for MCP clients</p>
+        </div>
+      </div>
+      <div class="token-row">
+        <input class="field mono" id="token" type="password" readonly spellcheck="false" autocomplete="off">
+        <button class="icon-btn" id="tokenShow" type="button" title="Show / hide token">Show</button>
+        <button class="icon-btn" id="tokenCopy" type="button" title="Copy token">Copy</button>
+      </div>
+      <button class="btn danger-ghost full" id="tokenRegen" type="button">Regenerate token</button>
+      <p class="hint">The old token stops working immediately after regeneration.</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Activity</h2>
+          <p class="muted">Live MCP traffic</p>
+        </div>
+      </div>
+      <div class="stat-grid">
+        <div class="stat">
+          <div class="stat-num" id="cliCount">0</div>
+          <div class="stat-label">Requests</div>
+        </div>
+        <div class="stat">
+          <div class="stat-val mono" id="cliIp">—</div>
+          <div class="stat-label">Last client</div>
+        </div>
+        <div class="stat">
+          <div class="stat-val" id="cliTime">—</div>
+          <div class="stat-label">Last request</div>
         </div>
       </div>
     </section>
 
-    <div class="toast hidden" id="toast"></div>
+    <section class="card span2">
+      <div class="card-head">
+        <div>
+          <h2>VeloGram apps</h2>
+          <p class="muted">Which VeloGram instances are active and reachable</p>
+        </div>
+        <span class="badge" id="appsOnline">—</span>
+      </div>
+      <div class="apps" id="appsList"></div>
+    </section>
   </main>
+
+  <footer class="foot">
+    <span>VeloGram MCP panel</span>
+    <span class="dot-sep">•</span>
+    <span>auto-refresh every 5s</span>
+  </footer>
 </div>
+<div class="toast hidden" id="toast"></div>
 <script src="/settings.js"></script>
 </body>
 </html>

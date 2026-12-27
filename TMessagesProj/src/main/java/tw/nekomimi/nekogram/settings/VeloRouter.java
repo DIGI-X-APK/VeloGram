@@ -102,7 +102,12 @@ public class VeloRouter implements VeloHttp.Handler {
             throws Exception {
         // Settings panel + /api/settings/* + /api/tg/* (panel routes
         // /api/tg/ into VeloWebApi, which delegates contract routes to
-        // VeloPhoneApi). Anything else is the MCP endpoint.
+        // VeloPhoneApi). velo41: /internal/call is the loopback-only
+        // clone endpoint used by the main app hub. Anything else is the
+        // MCP endpoint.
+        if ("/internal/call".equals(request.uri)) {
+            return VeloMcpHub.handleInternalCall(request, toolExecutor);
+        }
         VeloHttp.Response web = VeloWebPanel.handle(
                 request, toolExecutor, webExecutor);
         if (web != null) {

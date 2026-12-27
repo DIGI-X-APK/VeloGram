@@ -59,6 +59,7 @@ object VeloHttpServer {
 
     @JvmStatic
     fun start(
+        host: String,
         port: Int,
         handler: VeloHttp.Handler,
         commandLane: ExecutorService,
@@ -71,7 +72,7 @@ object VeloHttpServer {
         val longPollDispatcher = longPollLane.asCoroutineDispatcher()
         val mcpDispatcher = mcpLane.asCoroutineDispatcher()
 
-        val server = embeddedServer(CIO, port = port, host = "0.0.0.0") {
+        val server = embeddedServer(CIO, port = port, host = host) {
             intercept(ApplicationCallPipeline.Call) {
                 try {
                     handleCall(
@@ -120,6 +121,7 @@ object VeloHttpServer {
             uri == "/api/tg/send_media" -> MAX_BODY_SEND_MEDIA
             uri == "/mcp" || uri == "/" && method == VeloHttp.Method.POST ->
                 MAX_BODY_MCP
+            uri == "/internal/call" -> MAX_BODY_MCP
             uri == "/api/tg/tool" -> MAX_BODY_TOOL
             else -> MAX_BODY_DEFAULT
         }

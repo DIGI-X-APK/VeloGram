@@ -782,6 +782,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     private Long statusDrawableGiftId;
     private Drawable logoDrawable;
+    // True while the action-bar title is the VeloGram logo: tapping it opens
+    // the login page (Add Account) instead of scrolling the list to the top.
+    private boolean titleIsVeloLogo;
     private AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable statusDrawable;
     private AnimatedStatusView animatedStatusView;
     public RightSlidingDialogContainer rightSlidingDialogContainer;
@@ -3553,6 +3556,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     TLRPC.User self = UserConfig.getInstance(currentAccount).getCurrentUser();
                     if (self != null && self.first_name != null) title = self.first_name;
                 }
+                titleIsVeloLogo = title.equals(getString(R.string.NekoX)) && !NaConfig.INSTANCE.getUseSystemFontInTitle().Bool() && folderId == 0 && communityId == 0;
                 if (title.equals(getString(R.string.NekoX)) && !NaConfig.INSTANCE.getUseSystemFontInTitle().Bool()) {
                     logoDrawable = context.getResources().getDrawable(R.drawable.nagram_logo_2).mutate();
                     logoDrawable.setBounds(0, dp(2), logoDrawable.getIntrinsicWidth(), dp(2) + logoDrawable.getIntrinsicHeight());
@@ -3584,6 +3588,20 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             actionBar.setClipContent(true);
         //}
         actionBar.setTitleActionRunnable(() -> {
+            if (titleIsVeloLogo) {
+                // Tapping the VeloGram logo opens the login page (Add Account).
+                if (getParentActivity() == null) {
+                    return;
+                }
+                int availableAccount = UserConfig.requestAccountSlot();
+                if (availableAccount >= 0) {
+                    presentFragment(new LoginActivity(availableAccount));
+                } else {
+                    showDialog(new LimitReachedBottomSheet(this, getContext(),
+                            LimitReachedBottomSheet.TYPE_ACCOUNTS, currentAccount, null));
+                }
+                return;
+            }
             if (initialDialogsType != DIALOGS_TYPE_WIDGET) {
                 hideFloatingButton(false);
             }
@@ -13928,6 +13946,14 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (NaConfig.INSTANCE.getCustomDialogsMenuSettings().Bool() || noMainTabs) {
             io.add(R.drawable.msg_settings_old, getString(R.string.Settings), () -> {
                 presentFragment(new SettingsActivity());
+            });
+            // Quick logout right under Settings: same confirmation dialog and
+            // real logout as the app's Log Out button, for the current account.
+            io.add(R.drawable.msg_leave, getString(R.string.LogOut), () -> {
+                if (getParentActivity() == null) {
+                    return;
+                }
+                LogoutActivity.makeLogOutDialog(getParentActivity(), currentAccount).show();
             });
         }
 

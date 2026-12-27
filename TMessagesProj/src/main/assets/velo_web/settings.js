@@ -2,13 +2,14 @@
 const $ = id => document.getElementById(id);
 let state = null;
 let toastTimer = null;
+let busy = false;
 
 function toast(msg) {
   const t = $("toast");
   t.textContent = msg;
   t.classList.remove("hidden");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add("hidden"), 2600);
+  toastTimer = setTimeout(() => t.classList.add("hidden"), 2400);
 }
 
 async function api(path, body) {
@@ -16,8 +17,13 @@ async function api(path, body) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body)
-  } : undefined);
-  const data = await res.json();
+  } : { cache: "no-store" });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch (e) {
+    throw new Error("HTTP " + res.status);
+  }
   if (data && data.ok === false) {
     throw new Error(data.error || "failed");
   }
@@ -27,73 +33,177 @@ async function api(path, body) {
 function fmtTime(ms) {
   if (!ms) return "—";
   const d = new Date(ms);
-  return d.toLocaleString();
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+}
+
+function copyText(text, okMsg) {
+  const done = () => toast(okMsg || "copied");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+  } else {
+    fallbackCopy(text, done);
+  }
+}
+
+function fallbackCopy(text, done) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); done(); } catch (e) { toast("copy failed"); }
+  document.body.removeChild(ta);
+}
+
+function renderAddrList(el, list, label) {
+  el.innerHTML = "";
+  (list || []).forEach(url => {
+    const a = document.createElement("button");
+    a.type = "button";
+    a.className = "addr";
+    a.title = "Tap to copy";
+    const text = document.createElement("span");
+    text.textContent = url;
+    const ico = document.createElement("span");
+    ico.className = "copy-ico";
+    ico.textContent = "⧉";
+    a.appendChild(text);
+    a.appendChild(ico);
+    a.addEventListener("click", () => copyText(url, (label || "address") + " copied"));
+    el.appendChild(a);
+  });
+  if (!list || !list.length) {
+    const span = document.createElement("span");
+    span.className = "muted";
+    span.textContent = "—";
+    el.appendChild(span);
+  }
+}
+
+function appRow(a) {
+  const up = !!a.reachable;
+  const meta = [a.port ? ("127.0.0.1:" + a.port) : ""].filter(Boolean).join(" • ");
+  const tags = [];
+  if (a.self) tags.push('<span class="badge accent">This app</span>');
+  if (a.app === "main") tags.push('<span class="badge accent">Hub</span>');
+  const counts = up
+    ? '<div class="app-count">' + Number(a.logged_in_accounts || 0) +
+      ' <small>accounts</small></div>' +
+      '<div class="app-meta">' + Number(a.used_accounts || 0) + " used</div>"
+    : "";
+  return '<div class="app-row ' + (up ? "up" : "down") + (a.self ? " self" : "") + '">' +
+    '<span class="light"></span>' +
+    '<div class="app-main">' +
+      '<div class="app-name">' + esc(a.label || a.app) + tags.join("") + "</div>" +
+      '<div class="app-meta">' + esc(meta) + "</div>" +
+    "</div>" +
+    '<div class="app-counts">' + counts +
+      '<div class="app-state">' + (up ? "Active" : "Offline") + "</div>" +
+    "</div>" +
+  "</div>";
 }
 
 function render(s) {
   state = s;
-  $("version").textContent = s.version || "";
-  const dot = $("statusDot");
-  dot.classList.toggle("on", !!s.server_running);
-  dot.title = s.server_running ? "server running" : "server stopped";
-  $("panelAddr").textContent = (s.panel_addresses || []).join(" ");
+  const running = !!s.server_running;
+  const enabled = !!s.mcp_enabled;
 
-  $("mcpEnabled").checked = !!s.mcp_enabled;
-  $("mcpStatus").textContent = s.server_running
-    ? "running" + (s.last_error ? " · " + s.last_error : "")
-    : (s.mcp_enabled ? (s.last_error || "starting…") : "stopped");
-  $("mcpAddr").textContent = (s.mcp_addresses || []).join("  ");
-  $("token").value = s.token || "";
+  $("version").textContent = s.version || "";
+  $("appTag").textContent = (s.app || "main") + (s.hub ? " · hub" : " · clone");
+  $("port").textContent = String(s.port || 9010);
+
+  const pill = $("serverPill");
+  pill.classList.toggle("on", running);
+  pill.classList.toggle("off", !running);
+  $("headerStatus").textContent = running ? "Server online" : (enabled ? "Starting…" : "Server offline");
+
+  if (document.activeElement !== $("mcpEnabled")) {
+    $("mcpEnabled").checked = enabled;
+  }
+
+  const st = $("mcpStatus");
+  if (running) {
+    st.textContent = "Running";
+    st.className = "badge ok";
+  } else if (enabled) {
+    st.textContent = s.last_error ? "Error" : "Starting…";
+    st.className = "badge warn";
+  } else {
+    st.textContent = "Stopped";
+    st.className = "badge bad";
+  }
+
+  renderAddrList($("mcpAddr"), s.mcp_addresses, "MCP endpoint");
+  renderAddrList($("panelAddr"), s.panel_addresses, "panel address");
+
+  const err = $("lastError");
+  if (s.last_error) {
+    err.textContent = s.last_error;
+    err.classList.remove("hidden");
+  } else {
+    err.classList.add("hidden");
+  }
+
+  if (document.activeElement !== $("token")) {
+    $("token").value = s.token || "";
+  }
 
   const c = s.clients || {};
   $("cliCount").textContent = c.mcp_requests || 0;
   $("cliIp").textContent = c.last_client_ip || "—";
   $("cliTime").textContent = fmtTime(c.last_client_time);
 
-  $("aiEnabled").checked = !!s.velo_ai_enabled;
-  if (document.activeElement !== $("baseUrl")) $("baseUrl").value = s.base_url || "";
-  if (document.activeElement !== $("apiKey")) $("apiKey").value = s.api_key || "";
-  if (document.activeElement !== $("model")) $("model").value = s.model || "";
-  $("bubbleOn").checked = !!s.bubble_enabled;
-  $("showWork").checked = !!s.show_agent_work;
-  $("histCount").textContent = (s.history_messages || 0) + " messages";
+  const apps = s.apps || [];
+  const upCount = apps.filter(a => a.reachable).length;
+  $("appsList").innerHTML = apps.map(appRow).join("");
+  $("appsOnline").textContent = upCount + " / " + apps.length + " online";
+  $("appsOnline").className = "badge " + (upCount === apps.length ? "ok" : "warn");
 }
 
-async function load() {
+async function load(silent) {
+  if (busy) return;
+  busy = true;
   try {
     render(await api("/api/settings"));
   } catch (e) {
-    toast("load failed: " + e.message);
+    if (!silent) toast("load failed: " + e.message);
+    const pill = $("serverPill");
+    pill.classList.remove("on");
+    pill.classList.add("off");
+    $("headerStatus").textContent = "Unreachable";
+  } finally {
+    busy = false;
   }
 }
 
-// nav
-document.querySelectorAll(".nav-btn").forEach(btn => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b === btn));
-    document.querySelectorAll(".page").forEach(p => p.classList.add("hidden"));
-    $("page-" + btn.dataset.page).classList.remove("hidden");
-  });
-});
-
-// MCP page
+// MCP server toggle
 $("mcpEnabled").addEventListener("change", async ev => {
   const on = ev.target.checked;
+  ev.target.disabled = true;
   try {
     const s = await api("/api/settings/mcp", { enabled: on });
     render(s);
-    toast(on ? "server on" : "server off");
+    toast(on ? "MCP server enabled" : "MCP server disabled");
     if (!on) {
-      // The server stops itself; this page will die with it. Reload once
-      // so the user sees the stopped state when it comes back.
+      // The server stops itself; reload once so the page returns when it is back.
       setTimeout(() => location.reload(), 1600);
     }
   } catch (e) {
     ev.target.checked = !on;
     toast(e.message);
+  } finally {
+    ev.target.disabled = false;
   }
 });
 
+// Token controls
 $("tokenShow").addEventListener("click", () => {
   const f = $("token");
   const show = f.type === "password";
@@ -101,94 +211,20 @@ $("tokenShow").addEventListener("click", () => {
   $("tokenShow").textContent = show ? "Hide" : "Show";
 });
 
-$("tokenCopy").addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText("Bearer " + $("token").value);
-    toast("copied");
-  } catch (e) {
-    $("token").select();
-    toast("select and copy manually");
-  }
+$("tokenCopy").addEventListener("click", () => {
+  copyText($("token").value, "token copied");
 });
 
 $("tokenRegen").addEventListener("click", async () => {
   if (!confirm("Regenerate token? The old token stops working.")) return;
   try {
-    render(await api("/api/settings/mcp/regenerate", {}));
-    toast("new token");
+    const s = await api("/api/settings/mcp/regenerate", {});
+    render(s);
+    toast("new token generated");
   } catch (e) {
     toast(e.message);
   }
 });
 
-// Velo-AI page
-$("aiEnabled").addEventListener("change", async ev => {
-  try {
-    render(await api("/api/settings/veloai", { enabled: ev.target.checked }));
-    toast(ev.target.checked ? "Velo-AI on" : "Velo-AI off");
-  } catch (e) {
-    ev.target.checked = !ev.target.checked;
-    toast(e.message);
-  }
-});
-
-$("keyShow").addEventListener("click", () => {
-  const f = $("apiKey");
-  const show = f.type === "password";
-  f.type = show ? "text" : "password";
-  $("keyShow").textContent = show ? "Hide" : "Show";
-});
-
-$("aiSave").addEventListener("click", async () => {
-  try {
-    render(await api("/api/settings/veloai", {
-      base_url: $("baseUrl").value.trim(),
-      api_key: $("apiKey").value.trim(),
-      model: $("model").value.trim()
-    }));
-    toast("saved");
-  } catch (e) {
-    toast(e.message);
-  }
-});
-
-$("bubbleOn").addEventListener("change", async ev => {
-  try {
-    render(await api("/api/settings/veloai", { bubble_enabled: ev.target.checked }));
-  } catch (e) {
-    ev.target.checked = !ev.target.checked;
-    toast(e.message);
-  }
-});
-
-$("showWork").addEventListener("change", async ev => {
-  try {
-    render(await api("/api/settings/veloai", { show_agent_work: ev.target.checked }));
-  } catch (e) {
-    ev.target.checked = !ev.target.checked;
-    toast(e.message);
-  }
-});
-
-$("compactBtn").addEventListener("click", async () => {
-  try {
-    const r = await api("/api/settings/veloai/memory", { action: "compact" });
-    $("histCount").textContent = (r.history_messages || 0) + " messages";
-    toast(r.ok ? "compact queued" : (r.error || "failed"));
-  } catch (e) {
-    toast(e.message);
-  }
-});
-
-$("clearBtn").addEventListener("click", async () => {
-  if (!confirm("Clear all Velo-AI memory?")) return;
-  try {
-    const r = await api("/api/settings/veloai/memory", { action: "clear" });
-    $("histCount").textContent = (r.history_messages || 0) + " messages";
-    toast("cleared");
-  } catch (e) {
-    toast(e.message);
-  }
-});
-
-load();
+load(false);
+setInterval(() => load(true), 5000);

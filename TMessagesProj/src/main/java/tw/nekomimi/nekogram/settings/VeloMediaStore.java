@@ -18,15 +18,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Registry of media items Velo-AI knows about: photos/GIFs/stickers/files
- * the user sent into the Velo-AI chat, media forwarded into it, and
- * stickers/GIFs from the list/search tools. Every item gets a short
+ * Registry of media items the tool engine knows about: photos/GIFs/
+ * stickers/files, and stickers/GIFs from the list/search tools. Every item gets a short
  * media_id ("m1", "m2", ...) the model can pass to forward_media /
  * send_sticker / send_gif. Items persist in a JSON file so "forward this"
  * still works after a restart; server documents/photos are stored as
  * serialized TL bytes (base64), local files as paths.
  */
-public class VeloAiMedia {
+public class VeloMediaStore {
 
     public static class Item {
         public String id;
@@ -38,7 +37,7 @@ public class VeloAiMedia {
         public String path;
         /** Server document (sticker/gif/file already on Telegram), if any. */
         public TLRPC.Document document;
-        /** Server photo (forwarded into Velo-AI), if any. */
+        /** Server photo, if any. */
         public TLRPC.Photo photo;
         public String caption = "";
         public long time;
@@ -49,7 +48,7 @@ public class VeloAiMedia {
         public int packIndex = -1;
     }
 
-    private static final String FILE_NAME = "velo_ai_media.json";
+    private static final String FILE_NAME = "velo_media.json";
     private static final int MAX_ITEMS = 200;
 
     private static final ArrayList<Item> items = new ArrayList<>();

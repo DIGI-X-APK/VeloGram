@@ -282,8 +282,6 @@ import tw.nekomimi.nekogram.helpers.remote.PeerColorHelper;
 import tw.nekomimi.nekogram.helpers.remote.UpdateHelper;
 import tw.nekomimi.nekogram.helpers.remote.WallpaperHelper;
 import tw.nekomimi.nekogram.settings.NekoGhostModeActivity;
-import tw.nekomimi.nekogram.settings.VeloAiBubble;
-import tw.nekomimi.nekogram.settings.VeloAiDialog;
 import tw.nekomimi.nekogram.ui.BottomBuilder;
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.NekoXConfig;
@@ -579,13 +577,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 setVisibility(GONE);
             }
         });
-        // [VELO-AI] Internal floating bubble: a view in this activity's own
-        // content frame (above the fragments, below dialogs), so it shows
-        // on every in-app screen and never over other apps.
-        VeloAiBubble.attach(this);
-        // [VELO-AI] Self-repair the local virtual user (name/avatar) so the
-        // chat list never shows a deleted-account placeholder after restart.
-        VeloAiDialog.ensureVeloAiUser(UserConfig.selectedAccount);
         setupActionBarLayout();
         drawerLayoutContainer.setParentActionBarLayout(actionBarLayout);
         actionBarLayout.setDrawerLayoutContainer(drawerLayoutContainer);
@@ -1723,15 +1714,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         boolean forceNotInternalForApps = intent.getBooleanExtra(EXTRA_FORCE_NOT_INTERNAL_APPS, false);
         boolean forceRequest = intent.getBooleanExtra(EXTRA_FORCE_REQUEST, false);
 
-        // [VELO-AI] Legacy bubble-tap intent (the old overlay service sent
-        // it; nothing sends it anymore, the bubble is internal now). If it
-        // ever arrives, open the popup chat over the current screen instead
-        // of navigating to the full chat page. Posted so the activity is
-        // resumed and its window attached before the dialog shows.
-        if (intent.getBooleanExtra("velo_ai_open", false)) {
-            AndroidUtilities.runOnUIThread(() -> VeloAiBubble.openPopup(this), 300);
-            return true;
-        }
 
         photoPathsArray = null;
         videoPath = null;
@@ -7108,7 +7090,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         super.onPause();
         isResumed = false;
         WidgetMedia.onAppPaused(true);
-        VeloAiBubble.onActivityPause(this);
         PipCoordinator.getInstance().onActivityPause(this);
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.stopAllHeavyOperations, 4096);
         ApplicationLoader.mainInterfacePaused = true;
@@ -7307,7 +7288,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onDestroy() {
-        VeloAiBubble.detach(this);
         GramWalletStorageAuth.onActivityDestroyed(this);
         PipCoordinator.getInstance().onActivityDestroy(this);
         isActive = false;
@@ -7427,8 +7407,13 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onResume() {
         super.onResume();
+        // velo41: if MCP is enabled but its service/server died while the
+        // process stayed alive, bring it back as soon as the UI returns.
+        try {
+            tw.nekomimi.nekogram.settings.VeloMcpService.ensureRunning(this);
+        } catch (Throwable ignored) {
+        }
         WidgetMedia.onAppPaused(false);
-        VeloAiBubble.onActivityResume(this);
         isResumed = true;
         PipCoordinator.getInstance().onActivityResume(this);
         if (onResumeStaticCallback != null) {
@@ -7604,7 +7589,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
-        VeloAiBubble.onConfigurationChanged(this);
         AndroidUtilities.checkDisplaySize(this, newConfig);
         orientationController.update();
         AndroidUtilities.setPreferredMaxRefreshRate(getWindow());
