@@ -549,6 +549,8 @@ public class VeloUiControl {
         if (view.getVisibility() != View.VISIBLE || view.getAlpha() <= 0f) {
             return;
         }
+        CharSequence descCs = view.getContentDescription();
+        String desc = descCs == null ? "" : descCs.toString().trim();
         int[] loc = new int[2];
         view.getLocationOnScreen(loc);
         Rect bounds = new Rect(loc[0], loc[1],

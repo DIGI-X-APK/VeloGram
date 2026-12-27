@@ -497,11 +497,11 @@ public class VeloMcpServer {
                             rpcResult(id, result), sessionId);
                 }
                 case "resources/read": {
-                    String uri = params.optString("uri", "");
-                    if (!SKILL_RESOURCE_URI.equals(uri)) {
+                    String resourceUri = params.optString("uri", "");
+                    if (!SKILL_RESOURCE_URI.equals(resourceUri)) {
                         return jsonResponse(VeloHttp.Status.OK,
                                 rpcError(id, -32602,
-                                        "unknown resource: " + uri), sessionId);
+                                        "unknown resource: " + resourceUri), sessionId);
                     }
                     JSONObject result = new JSONObject();
                     JSONArray contents = new JSONArray();
