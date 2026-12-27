@@ -34,6 +34,7 @@ import org.telegram.ui.Components.EmptyTextProgressView;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.LaunchActivity;
+import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -132,8 +133,39 @@ public class VeloAccountSearchActivity extends BaseFragment {
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         fragmentView = content;
+        simpleActionBar.addOnLayoutChangeListener(
+                (v, l, t, r, b, ol, ot, or, ob) -> applyListTopPadding());
         refreshList();
         return content;
+    }
+
+    @Override
+    public void onInsets(int left, int top, int right, int bottom) {
+        super.onInsets(left, top, right, bottom);
+        if (listView != null) {
+            listView.post(this::applyListTopPadding);
+        }
+    }
+
+    /**
+     * Keeps the first account row below the full header/search bar. The
+     * simple glass header overlays the list with a negative top margin, so
+     * its real measured height (including the status bar and extra height)
+     * must be added to the list top padding.
+     */
+    private void applyListTopPadding() {
+        if (listView == null || simpleActionBar == null) {
+            return;
+        }
+        int headerHeight = simpleActionBar.getHeight();
+        if (headerHeight <= 0) {
+            return;
+        }
+        int overscan = BaseFragmentSimpleGlass.getOverscan(mSystemInsets.top);
+        int topPadding = headerHeight + overscan + AndroidUtilities.dp(4);
+        if (listView.getPaddingTop() != topPadding) {
+            listView.setPadding(0, topPadding, 0, listView.getPaddingBottom());
+        }
     }
 
     @Override
