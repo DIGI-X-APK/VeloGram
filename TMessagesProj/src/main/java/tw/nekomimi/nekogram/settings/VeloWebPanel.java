@@ -47,16 +47,24 @@ public class VeloWebPanel {
     // Panel URL helpers (used by the in-app "Web panel" row)
     // ------------------------------------------------------------------
 
+    /** Stable local mDNS panel URL (main app hub). */
+    public static String localPanelUrl() {
+        return "http://" + VeloMdnsResponder.HOSTNAME + ":"
+                + VeloMcpConfig.MCP_PORT + "/";
+    }
+
+    /** Stable local mDNS MCP endpoint URL (main app hub). */
+    public static String localMcpUrl() {
+        return "http://" + VeloMdnsResponder.HOSTNAME + ":"
+                + VeloMcpConfig.MCP_PORT + "/mcp";
+    }
+
     /** First LAN panel URL, or a placeholder when no address is known. */
     public static String panelUrl() {
         if (!VeloMcpHub.isHub()) {
             return "http://127.0.0.1:" + VeloMcpConfig.MCP_PORT + "/";
         }
-        ArrayList<String> ips = VeloMcpServer.getLocalIpAddresses();
-        if (!ips.isEmpty()) {
-            return "http://" + ips.get(0) + ":" + VeloMcpConfig.MCP_PORT + "/";
-        }
-        return "http://<phone-ip>:" + VeloMcpConfig.MCP_PORT + "/";
+        return localPanelUrl();
     }
 
     /** All LAN panel URLs (for the settings page). */
@@ -66,8 +74,12 @@ public class VeloWebPanel {
             out.add("http://127.0.0.1:" + VeloMcpConfig.MCP_PORT + "/");
             return out;
         }
+        out.add(localPanelUrl());
         for (String ip : VeloMcpServer.getLocalIpAddresses()) {
-            out.add("http://" + ip + ":" + VeloMcpConfig.MCP_PORT + "/");
+            String url = "http://" + ip + ":" + VeloMcpConfig.MCP_PORT + "/";
+            if (!out.contains(url)) {
+                out.add(url);
+            }
         }
         return out;
     }
@@ -182,8 +194,12 @@ public class VeloWebPanel {
         o.put("last_error", VeloMcpServer.getLastError());
         org.json.JSONArray addrs = new org.json.JSONArray();
         if (VeloMcpHub.isHub()) {
+            addrs.put(localMcpUrl());
             for (String ip : VeloMcpServer.getLocalIpAddresses()) {
-                addrs.put("http://" + ip + ":" + VeloMcpConfig.MCP_PORT + "/mcp");
+                String url = "http://" + ip + ":" + VeloMcpConfig.MCP_PORT + "/mcp";
+                if (!addrs.toString().contains("\"" + url + "\"")) {
+                    addrs.put(url);
+                }
             }
         } else {
             addrs.put("http://127.0.0.1:" + VeloMcpConfig.MCP_PORT + "/mcp");
