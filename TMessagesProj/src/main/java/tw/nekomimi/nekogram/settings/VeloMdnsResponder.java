@@ -245,6 +245,7 @@ public final class VeloMdnsResponder {
         }
         int offset = 12;
         boolean matched = false;
+        boolean unicastRequested = packet.getPort() != PORT;
         for (int q = 0; q < qdCount; q++) {
             NameResult nr = readName(data, length, offset);
             if (nr == null) {
@@ -259,6 +260,9 @@ public final class VeloMdnsResponder {
             int qclass = ((data[offset + 2] & 0xFF) << 8)
                     | (data[offset + 3] & 0xFF);
             offset += 4;
+            if ((qclass & 0x8000) != 0) {
+                unicastRequested = true;
+            }
             if (HOSTNAME.equals(nr.name)
                     && (qtype == 1 || qtype == 255)
                     && (qclass & 0x7FFF) == 1) {
@@ -274,8 +278,11 @@ public final class VeloMdnsResponder {
         if (addresses.isEmpty()) {
             return;
         }
+        // Standard mDNS responses have QDCOUNT=0; only legacy unicast DNS
+        // and QU (unicast-requested) replies echo the question section.
+        boolean echoQuestion = unicastRequested;
         byte[] response = buildResponse(data, qdCount, questionsEnd,
-                addresses);
+                addresses, echoQuestion);
         if (response == null) {
             return;
         }
@@ -290,8 +297,12 @@ public final class VeloMdnsResponder {
             FileLog.e(e);
         }
 
+        if (unicastRequested && packet.getPort() == PORT) {
+            // QU query: the querier asked for a unicast reply only.
+            return;
+        }
         // Standard multicast reply as well, sent explicitly through the
-        // hotpot interface(s) matching the querier's subnet.
+        // hotspot interface(s) matching the querier's subnet.
         InetAddress group;
         try {
             group = InetAddress.getByName(GROUP);
@@ -324,16 +335,19 @@ public final class VeloMdnsResponder {
 
     private byte[] buildResponse(byte[] query, int qdCount,
                                  int questionsEnd,
-                                 List<LocalAddress> addresses) {
+                                 List<LocalAddress> addresses,
+                                 boolean echoQuestion) {
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream(256);
             writeU16(out, ((query[0] & 0xFF) << 8) | (query[1] & 0xFF));
             writeU16(out, 0x8400); // QR=1, AA=1
-            writeU16(out, qdCount);
+            writeU16(out, echoQuestion ? qdCount : 0);
             writeU16(out, addresses.size());
             writeU16(out, 0);
             writeU16(out, 0);
-            out.write(query, 12, questionsEnd - 12);
+            if (echoQuestion) {
+                out.write(query, 12, questionsEnd - 12);
+            }
 
             byte[] answerName = encodeName(HOSTNAME);
             for (LocalAddress a : addresses) {
