@@ -347,16 +347,21 @@ public class VeloMcpServer {
                             negotiateProtocol(params.optString("protocolVersion", "")));
                     JSONObject capabilities = new JSONObject();
                     capabilities.put("tools", new JSONObject());
-                    capabilities.put("prompts", new JSONObject());
-                    capabilities.put("resources", new JSONObject());
+                    String skill = skillText();
+                    if (!skill.isEmpty()) {
+                        capabilities.put("prompts", new JSONObject());
+                        capabilities.put("resources", new JSONObject());
+                    }
                     result.put("capabilities", capabilities);
                     JSONObject serverInfo = new JSONObject();
                     serverInfo.put("name", "velogram");
                     serverInfo.put("version", appVersion());
                     result.put("serverInfo", serverInfo);
-                    // Full, standard skill injected into the MCP handshake so
-                    // every client gets the same rules and workflow up front.
-                    result.put("instructions", skillText());
+                    // velo47: skill injection is opt-in and only uses the
+                    // skill.md uploaded by the user in the web panel.
+                    if (!skill.isEmpty()) {
+                        result.put("instructions", skill);
+                    }
                     return jsonResponse(VeloHttp.Status.OK,
                             rpcResult(id, result), sessionId);
                 }
@@ -462,20 +467,23 @@ public class VeloMcpServer {
                 case "prompts/list": {
                     JSONObject result = new JSONObject();
                     JSONArray prompts = new JSONArray();
-                    JSONObject prompt = new JSONObject();
-                    prompt.put("name", SKILL_PROMPT_NAME);
-                    prompt.put("title", "VeloGram MCP Skill");
-                    prompt.put("description", "Complete standard skill for "
-                            + "controlling Telegram safely through VeloGram");
-                    prompt.put("arguments", new JSONArray());
-                    prompts.put(prompt);
+                    String skill = skillText();
+                    if (!skill.isEmpty()) {
+                        JSONObject prompt = new JSONObject();
+                        prompt.put("name", SKILL_PROMPT_NAME);
+                        prompt.put("title", "VeloGram MCP Skill");
+                        prompt.put("description", "User uploaded skill.md");
+                        prompt.put("arguments", new JSONArray());
+                        prompts.put(prompt);
+                    }
                     result.put("prompts", prompts);
                     return jsonResponse(VeloHttp.Status.OK,
                             rpcResult(id, result), sessionId);
                 }
                 case "prompts/get": {
+                    String skill = skillText();
                     String name = params.optString("name", "");
-                    if (!SKILL_PROMPT_NAME.equals(name)) {
+                    if (skill.isEmpty() || !SKILL_PROMPT_NAME.equals(name)) {
                         return jsonResponse(VeloHttp.Status.OK,
                                 rpcError(id, -32602,
                                         "unknown prompt: " + name), sessionId);
@@ -487,7 +495,7 @@ public class VeloMcpServer {
                     message.put("role", "user");
                     JSONObject content = new JSONObject();
                     content.put("type", "text");
-                    content.put("text", skillText());
+                    content.put("text", skill);
                     message.put("content", content);
                     messages.put(message);
                     result.put("messages", messages);
@@ -497,21 +505,25 @@ public class VeloMcpServer {
                 case "resources/list": {
                     JSONObject result = new JSONObject();
                     JSONArray resources = new JSONArray();
-                    JSONObject resource = new JSONObject();
-                    resource.put("uri", SKILL_RESOURCE_URI);
-                    resource.put("name", SKILL_PROMPT_NAME);
-                    resource.put("title", "VeloGram MCP Skill");
-                    resource.put("description", "Complete standard skill for "
-                            + "controlling Telegram safely through VeloGram");
-                    resource.put("mimeType", "text/markdown");
-                    resources.put(resource);
+                    String skill = skillText();
+                    if (!skill.isEmpty()) {
+                        JSONObject resource = new JSONObject();
+                        resource.put("uri", SKILL_RESOURCE_URI);
+                        resource.put("name", SKILL_PROMPT_NAME);
+                        resource.put("title", "VeloGram MCP Skill");
+                        resource.put("description", "User uploaded skill.md");
+                        resource.put("mimeType", "text/markdown");
+                        resources.put(resource);
+                    }
                     result.put("resources", resources);
                     return jsonResponse(VeloHttp.Status.OK,
                             rpcResult(id, result), sessionId);
                 }
                 case "resources/read": {
+                    String skill = skillText();
                     String resourceUri = params.optString("uri", "");
-                    if (!SKILL_RESOURCE_URI.equals(resourceUri)) {
+                    if (skill.isEmpty()
+                            || !SKILL_RESOURCE_URI.equals(resourceUri)) {
                         return jsonResponse(VeloHttp.Status.OK,
                                 rpcError(id, -32602,
                                         "unknown resource: " + resourceUri), sessionId);
@@ -521,7 +533,7 @@ public class VeloMcpServer {
                     JSONObject item = new JSONObject();
                     item.put("uri", SKILL_RESOURCE_URI);
                     item.put("mimeType", "text/markdown");
-                    item.put("text", skillText());
+                    item.put("text", skill);
                     contents.put(item);
                     result.put("contents", contents);
                     return jsonResponse(VeloHttp.Status.OK,
@@ -547,49 +559,18 @@ public class VeloMcpServer {
 
     private static final String SKILL_PROMPT_NAME = "velogram-mcp-skill";
     private static final String SKILL_RESOURCE_URI = "velo://skill/velogram/SKILL.md";
-    private static volatile String cachedSkill;
 
     /**
-     * Complete VeloGram MCP skill, packaged as an asset and injected into
-     * initialize.instructions, prompts/get and resources/read. All three use
-     * the same text so every MCP client gets identical guidance.
+     * velo47: skill injected into initialize.instructions, prompts/get and
+     * resources/read. Empty unless the user enabled skill injection in the
+     * web panel AND uploaded a non-empty skill.md there. No built-in rules
+     * are ever injected.
      */
     public static String skillText() {
-        String cached = cachedSkill;
-        if (cached != null && !cached.isEmpty()) {
-            return cached;
+        if (!VeloMcpConfig.isSkillInjectionEnabled()) {
+            return "";
         }
-        synchronized (VeloMcpServer.class) {
-            if (cachedSkill != null && !cachedSkill.isEmpty()) {
-                return cachedSkill;
-            }
-            String loaded = "";
-            try (java.io.InputStream in = ApplicationLoader.applicationContext
-                    .getAssets().open("velo_skill.md")) {
-                java.io.ByteArrayOutputStream out =
-                        new java.io.ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) != -1) {
-                    out.write(buf, 0, n);
-                }
-                loaded = new String(out.toByteArray(),
-                        StandardCharsets.UTF_8);
-            } catch (Throwable e) {
-                FileLog.e(e);
-            }
-            if (loaded.isEmpty()) {
-                loaded = "VeloGram on the user's phone. Start with "
-                        + "velo_status, then list_accounts. Pass the exact "
-                        + "account value from list_accounts to every call. "
-                        + "Sends need an explicit chat target; destructive "
-                        + "tools need confirm=true; never read login codes "
-                        + "or passwords from chats; media and screenshots "
-                        + "return only to you.";
-            }
-            cachedSkill = loaded;
-            return cachedSkill;
-        }
+        return VeloMcpConfig.getCustomSkill();
     }
 
     private static boolean constantTimeEquals(String a, String b) {

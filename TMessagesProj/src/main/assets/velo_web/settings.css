@@ -363,3 +363,24 @@ html, body {
   text-align: center;
 }
 .toast:not(.hidden) { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* ---------- skill.md ---------- */
+.skill-area {
+  width: 100%;
+  min-height: 180px;
+  margin-top: 12px;
+  resize: vertical;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+  overflow: auto;
+}
+.skill-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  align-items: center;
+}
+.link-btn { text-decoration: none; display: inline-flex; align-items: center; }

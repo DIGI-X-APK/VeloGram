@@ -100,6 +100,32 @@
     <section class="card span2">
       <div class="card-head">
         <div>
+          <h2>MCP skill.md</h2>
+          <p class="muted">Upload your own skill.md and choose whether to inject it into MCP</p>
+        </div>
+        <label class="switch" title="Enable / disable skill injection">
+          <input type="checkbox" id="skillEnabled">
+          <span class="track"></span>
+        </label>
+      </div>
+      <div class="kv-row" style="padding-top:0">
+        <span class="k">Status</span>
+        <span class="v"><span class="badge" id="skillBadge">—</span></span>
+      </div>
+      <textarea class="field skill-area" id="skillText" spellcheck="false" placeholder="Paste skill.md content here or choose a .md file…"></textarea>
+      <div class="skill-actions">
+        <input type="file" id="skillFile" accept=".md,.txt,text/markdown,text/plain" class="hidden">
+        <button class="btn" id="skillChoose" type="button">Choose skill.md</button>
+        <button class="btn" id="skillSave" type="button">Save &amp; inject</button>
+        <button class="btn danger-ghost" id="skillDelete" type="button">Delete</button>
+        <a class="btn link-btn" href="/skill.md" target="_blank" rel="noopener">Download sample skill.md</a>
+      </div>
+      <p class="hint">Nothing is injected unless the switch is on and this file has content. Changes apply on the next MCP initialize/request.</p>
+    </section>
+
+    <section class="card span2">
+      <div class="card-head">
+        <div>
           <h2>VeloGram apps</h2>
           <p class="muted">Which VeloGram instances are active and reachable</p>
         </div>

@@ -144,6 +144,33 @@ public class VeloMcpConfig {
 
     public static final int MCP_PORT = BuildConfig.VELO_MCP_PORT; // main 9010, clones 9012..9016
 
+    // ------------------------------------------------------------------
+    // MCP skill injection (velo47): off by default. Only the skill.md
+    // uploaded by the user from the web panel is ever injected.
+    // ------------------------------------------------------------------
+
+    public static boolean isSkillInjectionEnabled() {
+        return prefs().getBoolean("skill_injection_enabled", false);
+    }
+
+    public static void setSkillInjectionEnabled(boolean enabled) {
+        prefs().edit().putBoolean("skill_injection_enabled", enabled).apply();
+    }
+
+    public static String getCustomSkill() {
+        String text = prefs().getString("skill_md_text", "");
+        return text == null ? "" : text;
+    }
+
+    public static void setCustomSkill(String text) {
+        prefs().edit().putString("skill_md_text",
+                text == null ? "" : text).apply();
+    }
+
+    public static void clearCustomSkill() {
+        prefs().edit().remove("skill_md_text").apply();
+    }
+
     /** The MCP bearer token, generated on first use. Empty never happens. */
     public static String getMcpToken() {
         String token = prefs().getString("mcp_token", "");

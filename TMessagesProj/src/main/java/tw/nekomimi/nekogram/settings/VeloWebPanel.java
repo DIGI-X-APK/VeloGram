@@ -38,6 +38,9 @@ import java.util.concurrent.ExecutorService;
  *   GET  /api/settings           full current settings state
  *   POST /api/settings/mcp       {enabled}
  *   POST /api/settings/mcp/regenerate
+ *   POST /api/settings/mcp/skill      {enabled?, text?}
+ *   POST /api/settings/mcp/skill/delete
+ *   GET  /skill.md                    sample unrestricted skill.md
  */
 public class VeloWebPanel {
 
@@ -143,6 +146,8 @@ public class VeloWebPanel {
                     return get ? asset("settings.css", "text/css") : null;
                 case "/settings.js":
                     return get ? asset("settings.js", "text/javascript") : null;
+                case "/skill.md":
+                    return get ? asset("skill.md", "text/markdown") : null;
                 case "/api/health":
                     return get ? jsonResponse(healthJson()) : null;
                 case "/api/settings":
@@ -151,6 +156,10 @@ public class VeloWebPanel {
                     return post ? handleMcpToggle(session) : null;
                 case "/api/settings/mcp/regenerate":
                     return post ? handleMcpRegenerate() : null;
+                case "/api/settings/mcp/skill":
+                    return post ? handleSkillSave(session) : null;
+                case "/api/settings/mcp/skill/delete":
+                    return post ? handleSkillDelete() : null;
                 default:
                     return null;
             }
@@ -212,6 +221,9 @@ public class VeloWebPanel {
         o.put("panel_addresses", panels);
         o.put("mcp_enabled", VeloMcpConfig.isMcpEnabled());
         o.put("token", VeloMcpConfig.getMcpToken());
+        o.put("skill_enabled", VeloMcpConfig.isSkillInjectionEnabled());
+        o.put("skill_text", VeloMcpConfig.getCustomSkill());
+        o.put("skill_length", VeloMcpConfig.getCustomSkill().length());
         JSONObject clients = new JSONObject();
         clients.put("mcp_requests", VeloMcpServer.getMcpRequestCount());
         clients.put("last_client_ip", VeloMcpServer.getLastClientIp());
@@ -264,6 +276,29 @@ public class VeloWebPanel {
         o.put("token", token);
         o.put("regenerated", true);
         return jsonResponse(o);
+    }
+
+    private static VeloHttp.Response handleSkillSave(
+            VeloHttp.Request session) throws Exception {
+        JSONObject body = readJsonBody(session);
+        if (body.has("text")) {
+            String text = body.optString("text", "");
+            if (text.length() > 512 * 1024) {
+                throw new IOException("skill.md too large (max 512 KB)");
+            }
+            VeloMcpConfig.setCustomSkill(text);
+        }
+        if (body.has("enabled")) {
+            VeloMcpConfig.setSkillInjectionEnabled(
+                    body.optBoolean("enabled", false));
+        }
+        return jsonResponse(settingsJson());
+    }
+
+    private static VeloHttp.Response handleSkillDelete() throws Exception {
+        VeloMcpConfig.clearCustomSkill();
+        VeloMcpConfig.setSkillInjectionEnabled(false);
+        return jsonResponse(settingsJson());
     }
 
     // ------------------------------------------------------------------

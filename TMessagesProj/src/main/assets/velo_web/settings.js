@@ -155,6 +155,29 @@ function render(s) {
     $("token").value = s.token || "";
   }
 
+  if (!skillDirty) {
+    $("skillText").value = s.skill_text || "";
+  }
+  if (document.activeElement !== $("skillEnabled")) {
+    $("skillEnabled").checked = !!s.skill_enabled;
+  }
+  const hasSkill = !!s.skill_text;
+  const skillOn = !!s.skill_enabled;
+  const sb = $("skillBadge");
+  if (skillOn && hasSkill) {
+    sb.textContent = "Injecting (" + (s.skill_length || 0) + " chars)";
+    sb.className = "badge ok";
+  } else if (hasSkill) {
+    sb.textContent = "Saved, injection off";
+    sb.className = "badge warn";
+  } else if (skillOn) {
+    sb.textContent = "Injection on, no file";
+    sb.className = "badge warn";
+  } else {
+    sb.textContent = "Disabled";
+    sb.className = "badge";
+  }
+
   const c = s.clients || {};
   $("cliCount").textContent = c.mcp_requests || 0;
   $("cliIp").textContent = c.last_client_ip || "—";
@@ -221,6 +244,65 @@ $("tokenRegen").addEventListener("click", async () => {
     const s = await api("/api/settings/mcp/regenerate", {});
     render(s);
     toast("new token generated");
+  } catch (e) {
+    toast(e.message);
+  }
+});
+
+let skillDirty = false;
+$("skillText").addEventListener("input", () => { skillDirty = true; });
+$("skillChoose").addEventListener("click", () => $("skillFile").click());
+$("skillFile").addEventListener("change", ev => {
+  const f = ev.target.files && ev.target.files[0];
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    $("skillText").value = String(reader.result || "");
+    skillDirty = false;
+    toast("loaded " + f.name + " — press Save & inject");
+  };
+  reader.onerror = () => toast("could not read file");
+  reader.readAsText(f);
+  ev.target.value = "";
+});
+$("skillEnabled").addEventListener("change", async ev => {
+  const on = ev.target.checked;
+  ev.target.disabled = true;
+  try {
+    const body = { enabled: on };
+    if (skillDirty) body.text = $("skillText").value;
+    const s = await api("/api/settings/mcp/skill", body);
+    skillDirty = false;
+    render(s);
+    toast(on ? "skill injection enabled" : "skill injection disabled");
+  } catch (e) {
+    ev.target.checked = !on;
+    toast(e.message);
+  } finally {
+    ev.target.disabled = false;
+  }
+});
+$("skillSave").addEventListener("click", async () => {
+  try {
+    const s = await api("/api/settings/mcp/skill", {
+      text: $("skillText").value,
+      enabled: true
+    });
+    skillDirty = false;
+    render(s);
+    toast("skill saved and injection enabled");
+  } catch (e) {
+    toast(e.message);
+  }
+});
+$("skillDelete").addEventListener("click", async () => {
+  if (!confirm("Delete uploaded skill.md and turn injection off?")) return;
+  try {
+    const s = await api("/api/settings/mcp/skill/delete", {});
+    skillDirty = false;
+    $("skillText").value = "";
+    render(s);
+    toast("skill deleted");
   } catch (e) {
     toast(e.message);
   }
