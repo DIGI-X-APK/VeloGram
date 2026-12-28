@@ -39,7 +39,8 @@ import java.util.concurrent.TimeUnit;
  * endpoint, which runs the same VeloMcpTools.callTool there and returns
  * the MCP result envelope; account fields in the result are rewritten to
  * the composite form. Calls without an account (UI tools, current chat,
- * screenshots, login_*) always run on the main app.
+ * login_*) run on the main app; take_screenshot without an account is
+ * routed to whichever app (main or a clone) is in the foreground.
  *
  * A clone that is not installed / not running / has MCP off is reported
  * honestly (app_unreachable / app_timeout) and never breaks the other
@@ -282,6 +283,13 @@ public class VeloMcpHub {
                 targetApp = foundBy;
             }
         }
+        if (targetApp == null && !args.has("account") && !args.has("phone")
+                && "take_screenshot".equals(toolName)) {
+            // Screenshot without an account: capture whichever app is
+            // actually on screen, so a foreground clone is not black from
+            // the background main app trying to draw its stopped window.
+            targetApp = foregroundScreenshotApp();
+        }
         if (targetApp == null) {
             return null;
         }
@@ -301,7 +309,7 @@ public class VeloMcpHub {
                 VeloMcpTools.timeoutSeconds(toolName, args) + 10);
         RemoteResult remote = postClone(targetApp, "/internal/call",
                 internalPayload(toolName, cloneArgs),
-                (int) Math.min(180, timeout));
+                (int) Math.min(620, timeout));
         if (remote.body == null) {
             return unreachableEnvelope(targetApp, remote.error,
                     remote.code);
@@ -309,6 +317,52 @@ public class VeloMcpHub {
         JSONObject envelope = remote.body;
         rewriteEnvelopeAccounts(envelope, targetApp);
         return envelope;
+    }
+
+    /**
+     * Hub-only: if the main app UI is not resumed, find a clone whose UI
+     * is on screen. Returns its app tag, or null when the main app is the
+     * foreground app (or no clone reports itself in front).
+     */
+    private static String foregroundScreenshotApp() {
+        try {
+            JSONObject mainState = VeloRuntime.uiState();
+            if (mainState.optBoolean("resumed", false)) {
+                return null;
+            }
+        } catch (Throwable ignored) {
+        }
+        Map<String, Future<RemoteResult>> futures = new LinkedHashMap<>();
+        for (final String app : CLONE_APPS) {
+            futures.put(app, CLONE_POOL.submit(
+                    () -> postClone(app, "/internal/call",
+                            internalPayload("__velo_ui_state",
+                                    new JSONObject()), 2)));
+        }
+        String fallback = null;
+        for (Map.Entry<String, Future<RemoteResult>> entry
+                : futures.entrySet()) {
+            try {
+                RemoteResult remote = entry.getValue().get(
+                        2, TimeUnit.SECONDS);
+                if (remote == null || remote.body == null) {
+                    continue;
+                }
+                JSONObject state = envelopeStructured(remote.body);
+                if (state == null || !state.optBoolean("ok", false)) {
+                    continue;
+                }
+                if (state.optBoolean("resumed", false)) {
+                    return entry.getKey();
+                }
+                if (fallback == null
+                        && state.optBoolean("active", false)) {
+                    fallback = entry.getKey();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return fallback;
     }
 
     private static JSONObject internalPayload(String tool, JSONObject args) {

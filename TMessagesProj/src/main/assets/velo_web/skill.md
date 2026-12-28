@@ -71,6 +71,7 @@ VeloGram is a Telegram Android client on the user's phone; this MCP server (defa
 - `delete_messages` — delete messages: `chat`, `message_ids` array, `confirm=true` required; `revoke` default true (delete for everyone where allowed), false local only. Result has `verified`.
 - `delete_chat_history` — delete whole history (chat stays): `chat`, `confirm=true`; `revoke` default false.
 - `leave_chat` — leave group/supergroup/channel: `chat`, `confirm=true`; verified before success.
+- `delete_chats` — bulk delete/clear/leave in one call for one `account`: `chats` array of dialog ids/usernames/t.me links (up to 500), single `chat`, or `select_all=true` (all chats of the account's dialog list — private chats, bots, groups, channels, Saved Messages and service chats — like the app's Select all), `confirm=true`; `mode`=`delete` (default, deletes chat; group/channel deleted for both sides when Telegram allows it and the account owns it, otherwise left) | `history` (clear history, keep chat) | `leave` (groups/channels only); `revoke` (default true for delete, false for history) or `both_sides=true`. Each chat waits for Telegram's server response and returns per-chat `action`, `verified`, `deleted`/`left`, or `error`; one failure does not stop the rest.
 - `forward_messages` — forward from `from_chat` to `to_chat` with `message_ids` array required; optional `drop_author`, `hide_caption`, `direct`, `sender`, `allow_paid_stars`.
 - `pin_message` — pin/unpin one message: `message_id`, `pinned` required; `chat` or `chat_id`. Silent, verified.
 - `mark_read` — mark chat read: `chat` required; optional `max_id` to mark only up to that id.
@@ -118,7 +119,7 @@ VeloGram is a Telegram Android client on the user's phone; this MCP server (defa
 
 ## 10. UI control and screenshots
 
-- `take_screenshot` — capture current phone screen for MCP caller only; optional `chat` (open it first) and `wake_screen=true` to wake display (never bypasses lock screen).
+- `take_screenshot` — capture current phone screen for MCP caller only; optional `chat` (open it first), `wake_screen=true` to wake display (never bypasses lock screen), and `account` to target that account's app (`main:<slot>` / `c2:<slot>`..`c6:<slot>`); without `account` it captures whichever app (main or a clone) is currently on screen.
 - `dump_screen` — dump visible elements: text, content description, class, bounds, clickable/scrollable/editable/enabled/checked flags, window index; elements carry index `i` for `tap`/`long_press`. Options `max_elements` (default 140, max 250), `wake_screen`. Reports `all_windows_readable=false` if separate windows cannot be read.
 - `open_chat` — visibly open chat on phone: `chat` required; optional `direct`, `sender`.
 - `tap` — tap element by `text`, by `index` from `dump_screen`, or by `x`,`y` pixels. Returns whether screen changed and new visible state. Destructive-looking elements require `confirm=true` (alias `allow_destructive=true`) before dispatch.

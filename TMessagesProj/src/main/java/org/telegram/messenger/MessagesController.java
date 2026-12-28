@@ -10524,12 +10524,41 @@ public class MessagesController extends BaseController implements NotificationCe
         removePromoDialog();
     }
 
+    /**
+     * VeloGram: removes a purely local virtual dialog (the removed
+     * assistant's legacy chat id 4242424242) from storage and memory
+     * without sending any Telegram request.
+     */
+    public void deleteLocalDialog(long did) {
+        getMessagesStorage().deleteDialog(did, 0);
+        TLRPC.Dialog dialog = dialogs_dict.get(did);
+        if (dialog != null) {
+            removeDialog(dialog);
+        }
+        dialogMessage.remove(did);
+        getNotificationCenter().postNotificationName(
+                NotificationCenter.dialogDeleted, did, 0);
+        getNotificationCenter().postNotificationName(
+                NotificationCenter.dialogsNeedReload);
+        getNotificationCenter().postNotificationName(
+                NotificationCenter.removeAllMessagesFromDialog, did, false, null);
+    }
+
     public void deleteDialog(final long did, int onlyHistory) {
         deleteDialog(did, onlyHistory, false);
     }
 
     public void deleteDialog(final long did, int onlyHistory, boolean revoke) {
-        deleteDialog(did, 1, onlyHistory, 0, revoke, null, 0);
+        deleteDialog(did, 1, onlyHistory, 0, revoke, null, 0, false);
+    }
+
+    /**
+     * VeloGram: clears a chat's local history/database/memory while keeping
+     * the dialog, without sending any Telegram request (used after a raw
+     * server-verified history delete).
+     */
+    public void deleteLocalDialogHistory(long did) {
+        deleteDialog(did, 2, 1, 0, false, null, 0, true);
     }
 
     public void setDialogHistoryTTL(long did, int ttl) {
@@ -10583,6 +10612,10 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     protected void deleteDialog(long did, int first, int onlyHistory, int max_id, boolean revoke, TLRPC.InputPeer peer, long taskId) {
+        deleteDialog(did, first, onlyHistory, max_id, revoke, peer, taskId, false);
+    }
+
+    protected void deleteDialog(long did, int first, int onlyHistory, int max_id, boolean revoke, TLRPC.InputPeer peer, long taskId, boolean localOnly) {
         if (onlyHistory == 2) {
             if (did == getUserConfig().getClientUserId()) {
                 getSavedMessagesController().deleteAllDialogs();
@@ -10615,7 +10648,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 if (did == getUserConfig().getClientUserId()) {
                     getSavedMessagesController().deleteAllDialogs();
                 }
-                deleteDialog(did, 2, onlyHistory, Math.max(0, param), revoke, peerFinal, taskId);
+                deleteDialog(did, 2, onlyHistory, Math.max(0, param), revoke, peerFinal, taskId, localOnly);
                 checkIfFolderEmpty(1);
             });
             return;
@@ -10743,7 +10776,7 @@ public class MessagesController extends BaseController implements NotificationCe
             getMessagesStorage().getStorageQueue().postRunnable(() -> AndroidUtilities.runOnUIThread(() -> getNotificationsController().removeNotificationsForDialog(did)));
         }
 
-        if (onlyHistory == 3) {
+        if (onlyHistory == 3 || localOnly) {
             return;
         }
 
@@ -10820,7 +10853,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     if (error == null) {
                         TLRPC.TL_messages_affectedHistory res = (TLRPC.TL_messages_affectedHistory) response;
                         if (res.offset > 0) {
-                            deleteDialog(did, 0, onlyHistory, max_id_delete_final, revoke, peerFinal, 0);
+                            deleteDialog(did, 0, onlyHistory, max_id_delete_final, revoke, peerFinal, 0, localOnly);
                         }
                         processNewDifferenceParams(-1, res.pts, -1, res.pts_count);
                         getMessagesStorage().onDeleteQueryComplete(did);

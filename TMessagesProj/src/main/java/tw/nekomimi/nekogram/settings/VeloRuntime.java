@@ -70,37 +70,93 @@ public class VeloRuntime {
         currentChatType = VeloMcpConfig.getLastChatType();
     }
 
+    private static final java.util.Set<Integer> legacyCleanupDone =
+            java.util.Collections.synchronizedSet(
+                    new java.util.HashSet<Integer>());
+    private static volatile boolean legacyFilesCleaned;
+
     /**
-     * One-time cleanup of the legacy local virtual chat (id 4242424242)
-     * that old versions stored in the on-device databases, plus its old
-     * cache/files/settings. Purely local: no server request is made.
+     * Removes the legacy local virtual chat (id 4242424242) that old
+     * versions stored in the on-device databases from one account, both in
+     * storage and in memory, plus its old cache/files/settings. Purely
+     * local: no server request is made. Idempotent per account per process,
+     * so every activated account (including clone apps and accounts loaded
+     * later) is cleaned instead of only the first one.
      */
-    public static void cleanupLegacyVirtualChat() {
+    public static void cleanupLegacyVirtualChatForAccount(int account) {
+        if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT) {
+            return;
+        }
+        if (!UserConfig.getInstance(account).isClientActivated()) {
+            return;
+        }
+        if (!legacyCleanupDone.add(account)) {
+            return;
+        }
+        final int acc = account;
         final long legacyId = 4242424242L;
         try {
-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                if (!UserConfig.getInstance(a).isClientActivated()) {
-                    continue;
-                }
-                final int acc = a;
+            org.telegram.messenger.MessagesStorage storage =
+                    org.telegram.messenger.MessagesStorage.getInstance(acc);
+            // Queue storage deletion first; then remove the in-memory
+            // dialog only after that storage task has run, so a dialog
+            // load already queued on the storage thread cannot add the
+            // virtual chat back afterwards.
+            storage.deleteDialog(legacyId, 0);
+            storage.getStorageQueue().postRunnable(() -> {
                 try {
-                    org.telegram.messenger.MessagesStorage.getInstance(acc)
-                            .deleteDialog(legacyId, 0);
                     AndroidUtilities.runOnUIThread(() -> {
                         try {
-                            org.telegram.messenger.NotificationCenter
-                                    .getInstance(acc).postNotificationName(
-                                            org.telegram.messenger.NotificationCenter
-                                                    .dialogsNeedReload);
-                        } catch (Throwable ignored) {
+                            MessagesController.getInstance(acc)
+                                    .deleteLocalDialog(legacyId);
+                        } catch (Throwable e) {
+                            FileLog.e(e);
                         }
-                    }, 2000);
+                    });
                 } catch (Throwable e) {
                     FileLog.e(e);
                 }
-            }
+            });
         } catch (Throwable e) {
+            try {
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        MessagesController.getInstance(acc)
+                                .deleteLocalDialog(legacyId);
+                    } catch (Throwable e2) {
+                        FileLog.e(e2);
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
             FileLog.e(e);
+        }
+        cleanupLegacyVirtualChatFiles();
+    }
+
+    public static void cleanupLegacyVirtualChat() {
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            cleanupLegacyVirtualChatForAccount(a);
+        }
+        cleanupLegacyVirtualChatFiles();
+    }
+
+    private static void cleanupLegacyVirtualChatFiles() {
+        if (legacyFilesCleaned) {
+            return;
+        }
+        legacyFilesCleaned = true;
+        try {
+            // Make sure the old prefs were migrated to VeloMcpConfig first.
+            try {
+                VeloMcpConfig.isMcpEnabled();
+            } catch (Throwable ignored) {
+            }
+            ApplicationLoader.applicationContext
+                    .getSharedPreferences("velo_" + "ai",
+                            android.content.Context.MODE_PRIVATE)
+                    .edit().clear().apply();
+        } catch (Throwable ignored) {
         }
         try {
             File files = ApplicationLoader.applicationContext.getFilesDir();
@@ -114,6 +170,27 @@ public class VeloRuntime {
                     if (f != null && f.getName().startsWith(prefix + "_")) {
                         f.delete();
                     }
+                }
+            }
+            // Old avatar cache files for the fake assistant user.
+            long uid = 4242424242L;
+            String[] avatarNames = new String[]{
+                    (-uid) + "_" + ((int) 'a') + ".jpg",
+                    (-uid) + "_" + ((int) 'c') + ".jpg"
+            };
+            File[] dirs = new File[]{
+                    cache,
+                    org.telegram.messenger.FileLoader.getDirectory(
+                            org.telegram.messenger.FileLoader.MEDIA_DIR_CACHE),
+                    org.telegram.messenger.FileLoader.getDirectory(
+                            org.telegram.messenger.FileLoader.MEDIA_DIR_IMAGE)
+            };
+            for (File dir : dirs) {
+                if (dir == null) {
+                    continue;
+                }
+                for (String name : avatarNames) {
+                    new File(dir, name).delete();
                 }
             }
         } catch (Throwable ignored) {
@@ -220,6 +297,39 @@ public class VeloRuntime {
 
     public static boolean lastScreenshotBlack() {
         return lastScreenshotBlack;
+    }
+
+    /**
+     * Internal UI state snapshot used by the MCP hub to route a screenshot
+     * to whichever app (main or clone) is actually on screen.
+     */
+    public static org.json.JSONObject uiState() {
+        org.json.JSONObject out = new org.json.JSONObject();
+        try {
+            LaunchActivity activity = LaunchActivity.instance;
+            boolean hasActivity = activity != null;
+            boolean resumed = hasActivity && LaunchActivity.isResumed();
+            boolean active = hasActivity && LaunchActivity.isActive();
+            boolean windowReady = false;
+            if (hasActivity && activity.getWindow() != null) {
+                View decor = activity.getWindow().getDecorView();
+                windowReady = decor != null && decor.getWidth() > 0
+                        && decor.getHeight() > 0;
+            }
+            out.put("ok", true);
+            out.put("resumed", resumed);
+            out.put("active", active);
+            out.put("window_ready", windowReady);
+        } catch (Throwable e) {
+            try {
+                out.put("ok", false);
+                out.put("resumed", false);
+                out.put("active", false);
+                out.put("window_ready", false);
+            } catch (Throwable ignored) {
+            }
+        }
+        return out;
     }
 
     public static int lastScreenshotAttempts() {

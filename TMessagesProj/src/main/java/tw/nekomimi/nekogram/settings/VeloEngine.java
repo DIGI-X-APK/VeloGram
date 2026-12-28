@@ -521,6 +521,8 @@ public class VeloEngine {
                     return deleteMessages(args, currentAccount);
                 case "delete_chat_history":
                     return deleteChatHistory(args, currentAccount);
+                case "delete_chats":
+                    return deleteChats(args, currentAccount);
                 case "get_members":
                     return getMembers(args, currentAccount);
                 case "dump_screen":
@@ -1232,6 +1234,79 @@ public class VeloEngine {
                                 ? " (server: " + result.error.text + ")"
                                 : "")
                         + "; retry in a few seconds");
+    }
+
+    /**
+     * velo49: full folder-0 dialog list for select_all. The local load is
+     * capped at 100, so when it fills that page the server is paginated too
+     * and the real complete list is used (up to 30 pages) before filtering
+     * the eligible private chats.
+     */
+    private static ArrayList<TLRPC.Dialog> allDialogsForSelectAll(int account)
+            throws Exception {
+        ArrayList<TLRPC.Dialog> local = dialogsForTool(account, 0);
+        if (local.size() < 100) {
+            return local;
+        }
+        MessagesController controller = MessagesController.getInstance(account);
+        ArrayList<TLRPC.Dialog> all = new ArrayList<>();
+        int offsetDate = 0;
+        int offsetId = 0;
+        long offsetPeer = 0;
+        boolean advanced = false;
+        for (int pageNo = 0; pageNo < 30; pageNo++) {
+            TLRPC.TL_messages_getDialogs req =
+                    new TLRPC.TL_messages_getDialogs();
+            req.limit = 100;
+            req.offset_date = offsetDate;
+            req.offset_id = offsetId;
+            TLRPC.InputPeer peer = offsetPeer == 0 ? null
+                    : controller.getInputPeer(offsetPeer);
+            req.offset_peer = peer != null ? peer
+                    : new TLRPC.TL_inputPeerEmpty();
+            SyncResult result = sendSync(account, req, 25);
+            if (result.error != null
+                    || !(result.response instanceof TLRPC.messages_Dialogs)) {
+                break;
+            }
+            TLRPC.messages_Dialogs page =
+                    (TLRPC.messages_Dialogs) result.response;
+            controller.putUsers(page.users, false);
+            controller.putChats(page.chats, false);
+            if (page.dialogs == null || page.dialogs.isEmpty()) {
+                break;
+            }
+            for (TLRPC.Dialog d : page.dialogs) {
+                if (d == null) {
+                    continue;
+                }
+                DialogObject.initDialog(d);
+                if (d.id == 0 && d.peer != null) {
+                    d.id = DialogObject.getPeerDialogId(d.peer);
+                }
+                if (d.id != 0) {
+                    all.add(d);
+                }
+            }
+            TLRPC.Dialog last = page.dialogs.get(page.dialogs.size() - 1);
+            int nextDate = last.last_message_date;
+            int nextId = last.top_message;
+            long nextPeer = last.id != 0 ? last.id
+                    : (last.peer != null
+                    ? DialogObject.getPeerDialogId(last.peer) : 0);
+            if (nextDate == offsetDate && nextId == offsetId
+                    && nextPeer == offsetPeer) {
+                break;
+            }
+            offsetDate = nextDate;
+            offsetId = nextId;
+            offsetPeer = nextPeer;
+            advanced = true;
+            if (page.dialogs.size() < 100) {
+                break;
+            }
+        }
+        return advanced && !all.isEmpty() ? all : local;
     }
 
     /** Marker so execute() can return code=dialogs_loading. */
@@ -2118,6 +2193,37 @@ public class VeloEngine {
         result.error = new TLRPC.TL_error();
         result.error.text = INTERRUPTED_ERROR;
         return result;
+    }
+
+    /**
+     * velo49: sends messages.deleteHistory and keeps requesting while the
+     * server reports more pages (affectedHistory.offset > 0), so a large
+     * chat is really fully deleted before reporting success.
+     */
+    private static String deleteHistorySync(int account,
+                                            TLRPC.TL_messages_deleteHistory req) {
+        for (int page = 0; page < 1000; page++) {
+            SyncResult result = sendSync(account, req, 30);
+            if (result.error != null) {
+                return result.error.text;
+            }
+            if (result.response == null) {
+                return "server returned an empty response";
+            }
+            if (result.response instanceof TLRPC.TL_messages_affectedHistory) {
+                TLRPC.TL_messages_affectedHistory res =
+                        (TLRPC.TL_messages_affectedHistory) result.response;
+                MessagesController.getInstance(account)
+                        .processNewDifferenceParams(-1, res.pts, -1,
+                                res.pts_count);
+                if (res.offset <= 0) {
+                    return null;
+                }
+            } else {
+                return null;
+            }
+        }
+        return "history deletion did not finish after 1000 pages";
     }
 
     /** Sends a raw MTProto request and waits for the answer (agent thread only). */
@@ -7110,6 +7216,465 @@ public class VeloEngine {
         data.put("verified", false);
         data.put("note", "history deletion dispatched; server sync is asynchronous");
         putNavNote(data, navNote);
+        return ok(data);
+    }
+
+    /**
+     * velo49: bulk delete/clear/leave for chats, groups and channels.
+     * One call processes a list of explicit chat identifiers for one
+     * account, each independently, with per-chat results.
+     */
+    private static String deleteChats(JSONObject args, int account)
+            throws Exception {
+        if (isMcpMode() && !args.optBoolean("confirm", false)) {
+            return error(confirmRequiredError("delete_chats"));
+        }
+        String mode = args.optString("mode", "delete").trim()
+                .toLowerCase(Locale.US);
+        if (mode.isEmpty()) {
+            mode = "delete";
+        }
+        if (!mode.equals("delete") && !mode.equals("history")
+                && !mode.equals("leave")) {
+            return error("mode must be delete, history or leave");
+        }
+        boolean revokeDefault = "delete".equals(mode);
+        boolean revoke = args.has("revoke")
+                ? args.optBoolean("revoke", revokeDefault) : revokeDefault;
+        if (args.optBoolean("both_sides", false)) {
+            revoke = true;
+        }
+        boolean selectAll = args.optBoolean("select_all", false)
+                || args.optBoolean("all", false);
+
+        ArrayList<String> targets = new ArrayList<>();
+        java.util.LinkedHashSet<String> seen =
+                new java.util.LinkedHashSet<>();
+        JSONArray chats = args.optJSONArray("chats");
+        if (chats != null) {
+            for (int i = 0; i < chats.length(); i++) {
+                Object raw = chats.opt(i);
+                String value = raw instanceof Number
+                        ? String.valueOf(((Number) raw).longValue())
+                        : (raw == null ? "" : String.valueOf(raw));
+                value = value.trim();
+                if (!value.isEmpty() && seen.add(value)) {
+                    targets.add(value);
+                }
+            }
+        }
+        String single = args.optString("chat", "").trim();
+        if (!single.isEmpty() && seen.add(single)) {
+            targets.add(single);
+        }
+        if (selectAll) {
+            // Mirrors the app's Select all: every chat of the account's
+            // dialog list (private chats, bots, groups, channels, Saved
+            // Messages and service chats). Only entries that are not real
+            // dialogs (id 0) are skipped.
+            for (TLRPC.Dialog dialog : allDialogsForSelectAll(account)) {
+                if (dialog == null || dialog.id == 0) {
+                    continue;
+                }
+                String value = String.valueOf(dialog.id);
+                if (seen.add(value)) {
+                    targets.add(value);
+                }
+            }
+        }
+        if (targets.isEmpty()) {
+            return error(selectAll
+                    ? "select_all found no eligible chats for this account"
+                    : "chats is empty: pass chats [...] or chat");
+        }
+        if (targets.size() > 500) {
+            return error("too many chats in one call (max 500)");
+        }
+
+        JSONArray results = new JSONArray();
+        int succeeded = 0;
+        int failed = 0;
+        for (String target : targets) {
+            JSONObject item = new JSONObject();
+            item.put("chat", target);
+            try {
+                Resolved r = resolveChat(account, target);
+                item.put("chat_id", r.dialogId);
+                item.put("title", r.title);
+                item.put("type", r.type);
+                final Resolved resolved = r;
+                final int acc = account;
+                boolean inChat = r.chat != null
+                        && !ChatObject.isNotInChat(r.chat);
+                boolean isChannel = r.chat != null
+                        && ChatObject.isChannel(r.chat);
+                MessagesController mc =
+                        MessagesController.getInstance(account);
+                String action = null;
+                boolean deleted = false;
+                boolean left = false;
+                boolean historyCleared = false;
+                boolean bothSides = false;
+                boolean verified = false;
+                String note = null;
+                boolean localRemove = false;
+                boolean localHistory = false;
+
+                if ("delete".equals(mode)) {
+                    if (r.chat != null && inChat) {
+                        if (isChannel) {
+                            if (revoke && r.chat.creator) {
+                                TLRPC.TL_channels_deleteChannel req =
+                                        new TLRPC.TL_channels_deleteChannel();
+                                req.channel = MessagesController
+                                        .getInputChannel(r.chat);
+                                SyncResult result = sendSync(account, req, 30);
+                                if (result.error != null) {
+                                    throw new Exception(
+                                            "could not delete channel: "
+                                                    + result.error.text);
+                                }
+                                if (result.response == null) {
+                                    throw new Exception(
+                                            "could not delete channel: "
+                                                    + "server returned an "
+                                                    + "empty response");
+                                }
+                                if (result.response
+                                        instanceof TLRPC.Updates) {
+                                    processUpdatesAsync(account,
+                                            (TLRPC.Updates) result.response);
+                                }
+                                action = "deleted_channel";
+                                deleted = true;
+                                bothSides = true;
+                                verified = true;
+                            } else {
+                                TLRPC.TL_channels_leaveChannel req =
+                                        new TLRPC.TL_channels_leaveChannel();
+                                req.channel = MessagesController
+                                        .getInputChannel(r.chat);
+                                SyncResult result = sendSync(account, req, 30);
+                                if (result.error != null) {
+                                    throw new Exception(
+                                            "could not leave channel: "
+                                                    + result.error.text);
+                                }
+                                if (result.response == null) {
+                                    throw new Exception(
+                                            "could not leave channel: "
+                                                    + "server returned an "
+                                                    + "empty response");
+                                }
+                                if (result.response
+                                        instanceof TLRPC.Updates) {
+                                    processUpdatesAsync(account,
+                                            (TLRPC.Updates) result.response);
+                                }
+                                action = "left";
+                                left = true;
+                                bothSides = false;
+                                verified = true;
+                                if (revoke) {
+                                    note = "account is not the channel "
+                                            + "owner; Telegram only "
+                                            + "allows the owner to delete "
+                                            + "a channel, so it was left "
+                                            + "instead";
+                                }
+                            }
+                        } else {
+                            if (revoke && r.chat.creator) {
+                                TLRPC.TL_messages_deleteChat req =
+                                        new TLRPC.TL_messages_deleteChat();
+                                req.chat_id = r.chat.id;
+                                SyncResult result = sendSync(account, req, 30);
+                                if (result.error != null) {
+                                    throw new Exception(
+                                            "could not delete group: "
+                                                    + result.error.text);
+                                }
+                                if (result.response == null
+                                        || result.response
+                                        instanceof TLRPC.TL_boolFalse) {
+                                    throw new Exception(
+                                            "could not delete group: "
+                                                    + "server rejected the "
+                                                    + "request");
+                                }
+                                action = "deleted_group";
+                                deleted = true;
+                                bothSides = true;
+                                verified = true;
+                            } else {
+                                TLRPC.User self = mc.getUser(
+                                        UserConfig.getInstance(account)
+                                                .getClientUserId());
+                                if (self == null) {
+                                    throw new Exception(
+                                            "own user is not loaded");
+                                }
+                                TLRPC.TL_messages_deleteChatUser req =
+                                        new TLRPC.TL_messages_deleteChatUser();
+                                req.chat_id = r.chat.id;
+                                req.user_id = mc.getInputUser(self);
+                                req.revoke_history = revoke;
+                                SyncResult result = sendSync(account, req, 30);
+                                if (result.error != null) {
+                                    throw new Exception(
+                                            "could not leave group: "
+                                                    + result.error.text);
+                                }
+                                if (result.response == null) {
+                                    throw new Exception(
+                                            "could not leave group: "
+                                                    + "server returned an "
+                                                    + "empty response");
+                                }
+                                if (result.response
+                                        instanceof TLRPC.Updates) {
+                                    processUpdatesAsync(account,
+                                            (TLRPC.Updates) result.response);
+                                }
+                                action = "left";
+                                left = true;
+                                bothSides = false;
+                                verified = true;
+                                if (revoke) {
+                                    note = "account is not the group "
+                                            + "owner; Telegram only "
+                                            + "allows the owner to delete "
+                                            + "a group, so it was left "
+                                            + "instead";
+                                }
+                            }
+                        }
+                        localRemove = true;
+                    } else if (r.chat != null) {
+                        // Public channel/group the account is not a member
+                        // of: nothing to delete server-side, only remove the
+                        // local chat entry.
+                        action = "removed_local";
+                        verified = true;
+                        note = "account is not a member of this chat; "
+                                + "only the local chat entry was removed";
+                        localRemove = true;
+                    } else {
+                        if (r.inputPeer == null) {
+                            throw new Exception("could not resolve peer for "
+                                    + r.title);
+                        }
+                        TLRPC.TL_messages_deleteHistory req =
+                                new TLRPC.TL_messages_deleteHistory();
+                        req.peer = r.inputPeer;
+                        req.just_clear = false;
+                        req.revoke = revoke;
+                        req.max_id = Integer.MAX_VALUE;
+                        String deleteError = deleteHistorySync(account, req);
+                        if (deleteError != null) {
+                            throw new Exception("could not delete chat: "
+                                    + deleteError);
+                        }
+                        action = "deleted";
+                        deleted = true;
+                        bothSides = revoke;
+                        verified = true;
+                        localRemove = true;
+                    }
+                } else if ("history".equals(mode)) {
+                    if (r.chat != null && !inChat) {
+                        action = "history_cleared";
+                        historyCleared = true;
+                        verified = true;
+                        note = "account is not a member; only local "
+                                + "history was cleared";
+                        localHistory = true;
+                    } else {
+                        if (isChannel) {
+                            TLRPC.TL_channels_deleteHistory req =
+                                    new TLRPC.TL_channels_deleteHistory();
+                            req.channel = MessagesController
+                                    .getInputChannel(r.chat);
+                            req.for_everyone = revoke;
+                            req.max_id = Integer.MAX_VALUE;
+                            SyncResult result = sendSync(account, req, 30);
+                            if (result.error != null) {
+                                throw new Exception(
+                                        "could not clear channel history: "
+                                                + result.error.text);
+                            }
+                            if (result.response == null) {
+                                throw new Exception(
+                                        "could not clear channel history: "
+                                                + "server returned an "
+                                                + "empty response");
+                            }
+                            if (result.response instanceof TLRPC.Updates) {
+                                processUpdatesAsync(account,
+                                        (TLRPC.Updates) result.response);
+                            }
+                        } else {
+                            if (r.inputPeer == null) {
+                                throw new Exception(
+                                        "could not resolve peer for "
+                                                + r.title);
+                            }
+                            TLRPC.TL_messages_deleteHistory req =
+                                    new TLRPC.TL_messages_deleteHistory();
+                            req.peer = r.inputPeer;
+                            req.just_clear = true;
+                            req.revoke = revoke;
+                            req.max_id = Integer.MAX_VALUE;
+                            String clearError = deleteHistorySync(account, req);
+                            if (clearError != null) {
+                                throw new Exception(
+                                        "could not clear history: "
+                                                + clearError);
+                            }
+                        }
+                        action = "history_cleared";
+                        historyCleared = true;
+                        bothSides = revoke;
+                        verified = true;
+                        localHistory = true;
+                    }
+                } else {
+                    if (r.chat == null || "user".equals(r.type)
+                            || "bot".equals(r.type)
+                            || "saved".equals(r.type)) {
+                        throw new Exception("cannot leave a private chat");
+                    }
+                    if (!inChat) {
+                        action = "already_left";
+                        left = true;
+                        verified = true;
+                        note = "account was already not a member; local "
+                                + "chat entry removed";
+                        localRemove = true;
+                    } else {
+                        TLRPC.User self = mc.getUser(
+                                UserConfig.getInstance(account)
+                                        .getClientUserId());
+                        if (self == null) {
+                            throw new Exception("own user is not loaded");
+                        }
+                        if (isChannel) {
+                            TLRPC.TL_channels_leaveChannel req =
+                                    new TLRPC.TL_channels_leaveChannel();
+                            req.channel = MessagesController
+                                    .getInputChannel(r.chat);
+                            SyncResult result = sendSync(account, req, 30);
+                            if (result.error != null) {
+                                throw new Exception(
+                                        "could not leave channel: "
+                                                + result.error.text);
+                            }
+                            if (result.response == null) {
+                                throw new Exception(
+                                        "could not leave channel: server "
+                                                + "returned an empty "
+                                                + "response");
+                            }
+                            if (result.response instanceof TLRPC.Updates) {
+                                processUpdatesAsync(account,
+                                        (TLRPC.Updates) result.response);
+                            }
+                        } else {
+                            TLRPC.TL_messages_deleteChatUser req =
+                                    new TLRPC.TL_messages_deleteChatUser();
+                            req.chat_id = r.chat.id;
+                            req.user_id = mc.getInputUser(self);
+                            SyncResult result = sendSync(account, req, 30);
+                            if (result.error != null) {
+                                throw new Exception(
+                                        "could not leave group: "
+                                                + result.error.text);
+                            }
+                            if (result.response == null) {
+                                throw new Exception(
+                                        "could not leave group: server "
+                                                + "returned an empty "
+                                                + "response");
+                            }
+                            if (result.response instanceof TLRPC.Updates) {
+                                processUpdatesAsync(account,
+                                        (TLRPC.Updates) result.response);
+                            }
+                        }
+                        action = "left";
+                        left = true;
+                        bothSides = false;
+                        verified = true;
+                        localRemove = true;
+                    }
+                }
+
+                if (localRemove || localHistory) {
+                    final boolean doHistory = localHistory;
+                    final boolean doBlockBot = !localHistory
+                            && "bot".equals(r.type) && revoke;
+                    boolean localDone = runOnUiAndWait(() -> {
+                        MessagesController localMc =
+                                MessagesController.getInstance(acc);
+                        if (doHistory) {
+                            localMc.deleteLocalDialogHistory(
+                                    resolved.dialogId);
+                        } else {
+                            localMc.deleteLocalDialog(resolved.dialogId);
+                            if (doBlockBot) {
+                                localMc.blockPeer(resolved.dialogId);
+                            }
+                        }
+                    }, 20);
+                    if (!localDone) {
+                        verified = false;
+                        note = (note == null || note.isEmpty()
+                                ? "" : note + "; ")
+                                + "server action succeeded but local "
+                                + "cleanup timed out";
+                    }
+                }
+                item.put("ok", true);
+                item.put("done", true);
+                item.put("verified", verified);
+                item.put("mode", mode);
+                item.put("action", action);
+                item.put("deleted", deleted);
+                item.put("left", left);
+                item.put("history_cleared", historyCleared);
+                item.put("both_sides", bothSides);
+                if (note != null && !note.isEmpty()) {
+                    item.put("note", note);
+                }
+                succeeded++;
+            } catch (Throwable t) {
+                failed++;
+                item.put("ok", false);
+                item.put("verified", false);
+                item.put("error", t.getMessage() == null
+                        ? t.getClass().getSimpleName() : t.getMessage());
+                item.put("code", "telegram_error");
+            }
+            results.put(item);
+        }
+        JSONObject data = new JSONObject();
+        data.put("requested", targets.size());
+        data.put("succeeded", succeeded);
+        data.put("failed", failed);
+        data.put("mode", mode);
+        data.put("revoke", revoke);
+        data.put("both_sides", revoke);
+        data.put("results", results);
+        data.put("note", "each chat was sent to Telegram and waited for "
+                + "the server response; per-chat action/deleted/left/"
+                + "verified report the real outcome");
+        if (succeeded == 0) {
+            data.put("ok", false);
+            data.put("error", "no chat was processed (" + failed
+                    + " failed)");
+            data.put("code", "telegram_error");
+            return data.toString();
+        }
         return ok(data);
     }
 

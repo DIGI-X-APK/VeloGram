@@ -356,6 +356,14 @@ public class ApplicationLoader extends Application {
         }
 
         MessagesController.getInstance(account);
+        // Clean the removed assistant's local virtual chat for every
+        // activated account (including clones and accounts loaded later).
+        try {
+            tw.nekomimi.nekogram.settings.VeloRuntime
+                    .cleanupLegacyVirtualChatForAccount(account);
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
         if ("".equals(SharedConfig.pushStringStatus)) {
             SharedConfig.pushStringStatus = "__FIREBASE_GENERATING_SINCE_" + ConnectionsManager.getInstance(account).getCurrentTime() + "__";
         } else {
@@ -376,16 +384,6 @@ public class ApplicationLoader extends Application {
         AndroidUtilities.runOnUIThread(() -> Utilities.globalQueue.postRunnable(
                 () -> org.telegram.utils.twidget.WidgetSandboxSession.prewarmEngine(applicationContext)), 3000);
 
-        // One-time cleanup of the removed assistant's local data.
-        try {
-            if (tw.nekomimi.nekogram.settings.VeloMcpConfig
-                    .needsLegacyCleanup()) {
-                tw.nekomimi.nekogram.settings.VeloRuntime
-                        .cleanupLegacyVirtualChat();
-            }
-        } catch (Throwable e) {
-            FileLog.e(e);
-        }
         // [VELO-MCP] velo27: if the web/MCP server was left on, bring it
         // back after a process restart instead of dying silently.
         try {

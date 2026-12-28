@@ -85,19 +85,6 @@ public class VeloMcpConfig {
     }
 
     /**
-     * One-time flag: true only on the first launch after the assistant
-     * removal, so the legacy local virtual-chat data is cleaned up once.
-     */
-    public static boolean needsLegacyCleanup() {
-        SharedPreferences p = prefs();
-        if (p.getBoolean("legacy_cleanup_v1", false)) {
-            return false;
-        }
-        p.edit().putBoolean("legacy_cleanup_v1", true).apply();
-        return true;
-    }
-
-    /**
      * Tool navigation behaviour for open_chat/screenshot tools: always on.
      */
     public static boolean isShowAgentWork() {

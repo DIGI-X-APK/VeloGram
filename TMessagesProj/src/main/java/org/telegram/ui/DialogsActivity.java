@@ -6882,12 +6882,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     /**
-     * Smart select all: only plain user chats (bots included) that can be
-     * deleted/blocked. Channels, groups, the proxy sponsor (promo) dialog,
-     * Saved Messages, Telegram service and support accounts are skipped.
-     * Tapping again when everything eligible is selected clears the selection.
-     * There is no selection cap to raise; the 100 limit elsewhere is folder
-     * pagination, not selection.
+     * Select all: selects every chat shown in the current folder/list,
+     * including private chats, bots, groups, channels, Saved Messages and
+     * service chats. Tapping again when everything is selected clears the
+     * selection. There is no selection cap to raise; the 100 limit
+     * elsewhere is folder pagination, not selection.
      */
     private void selectAllDialogsSmart() {
         if (viewPages == null || viewPages.length == 0 || viewPages[0].dialogsAdapter == null) {
@@ -6895,21 +6894,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
         ArrayList<TLRPC.Dialog> dialogs = getDialogsArray(currentAccount,
                 viewPages[0].dialogsAdapter.getDialogsType(), folderId, dialogsListFrozen);
-        long selfUserId = getUserConfig().getClientUserId();
         ArrayList<Long> eligible = new ArrayList<>();
         for (TLRPC.Dialog dialog : dialogs) {
+            if (dialog == null || dialog.id == 0) {
+                continue;
+            }
             long dialogId = dialog.id;
-            if (!DialogObject.isUserDialog(dialogId)
-                    || dialogId == selfUserId
-                    || dialogId == 777000
-                    || dialogId == UserObject.VERIFY
-                    || getMessagesController().isPromoDialog(dialogId, false)) {
-                continue;
-            }
-            TLRPC.User user = getMessagesController().getUser(dialogId);
-            if (MessagesController.isSupportUser(user)) {
-                continue;
-            }
             if (!eligible.contains(dialogId)) {
                 eligible.add(dialogId);
             }

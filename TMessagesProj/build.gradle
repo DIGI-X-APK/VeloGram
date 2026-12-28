@@ -37,11 +37,12 @@ idea {
     }
 }
 
-def verName = APP_VERSION_NAME + "-velo48"
-def verCode = 1310
+def verName = APP_VERSION_NAME + "-velo49"
+def verCode = 1311
 // velo41: the clones change too (loopback-only MCP, no token, hub
 // aggregation), so they are rebuilt with the main app for velo41.
-def buildClones = verName.contains("velo40") || verName.contains("velo41") || verName.contains("velo43")
+// velo49: clones are rebuilt for Velo-AI cleanup and clone screenshots.
+def buildClones = verName.contains("velo40") || verName.contains("velo41") || verName.contains("velo43") || verName.contains("velo49")
 
 
 def officialVer = APP_VERSION_NAME

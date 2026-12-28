@@ -126,6 +126,12 @@ public class VeloAccountSearchActivity extends BaseFragment {
         listView.setEmptyView(emptyView);
         adapter = new AccountAdapter(context);
         listView.setAdapter(adapter);
+        listView.setOnItemClickListener((view, position) -> {
+            if (position < 0 || position >= accounts.size()) {
+                return;
+            }
+            switchToAccount(accounts.get(position));
+        });
 
         content.addView(emptyView, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
@@ -301,7 +307,6 @@ public class VeloAccountSearchActivity extends BaseFragment {
             }
             holder.row.bind(account, user, phone,
                     account == UserConfig.selectedAccount);
-            holder.row.setOnClickListener(v -> switchToAccount(account));
         }
 
         @Override

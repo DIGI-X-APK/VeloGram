@@ -224,6 +224,17 @@ public class VeloMcpTools {
                             prop("confirm", "boolean", "must be true to confirm this destructive call"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "confirm")));
+            tools.put(def("delete_chats",
+                    "Bulk delete chats, groups and channels in one call for one account. Pass chats (array of identifiers: numeric dialog ids from list_chats id, usernames without @, or t.me links; up to 500), a single chat, or select_all=true (all chats in the account's dialog list, like the app's Select all: private chats, bots, groups, channels and service chats). mode=delete (default): private chats are deleted; groups/channels are deleted for both sides when revoke=true and the account owns them, otherwise left (Telegram only lets the owner delete a group/channel). mode=history clears all history but keeps the chat. mode=leave leaves groups/channels only. revoke=true (or both_sides=true) requests deletion for both sides where Telegram allows; default true for delete mode, false for history. Requires confirm=true. Every chat is sent to Telegram and waits for the server response; per-chat results report the real action, verified, deleted/left, and errors. One failure does not stop the rest.",
+                    props(propChatArray("chats", "array of chat identifiers: numeric dialog ids (list_chats id), usernames without @, or t.me links"),
+                            prop("chat", "string", CHAT + " single-chat alternative to chats"),
+                            prop("select_all", "boolean", "true to select all chats of the account (private chats, bots, groups, channels, Saved Messages and service chats), like the app's Select all"),
+                            prop("mode", "string", "\"delete\" (default), \"history\" or \"leave\""),
+                            prop("revoke", "boolean", "true to delete/leave for both sides where allowed (default true for delete, false for history)"),
+                            prop("both_sides", "boolean", "alias for revoke=true"),
+                            prop("confirm", "boolean", "must be true to confirm this destructive call"),
+                            prop("account", "integer", ACCOUNT)),
+                    req("confirm")));
             tools.put(def("set_dialog_pin",
                     "Pin or unpin a named chat in the chat list (pinned=true/false). Resulting dialog state is verified and reported back (verified flag).",
                     props(prop("chat", "string", CHAT),
@@ -362,9 +373,10 @@ public class VeloMcpTools {
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "media_id")));
             tools.put(def("take_screenshot",
-                    "Capture a FRESH screenshot of the phone screen and return the image to the MCP caller as an image content block. With chat (exact username or dialog id) that chat is opened on screen first, then captured; without chat the current screen is captured as-is. Fails with a clear error on protected/secret screens.",
+                    "Capture a FRESH screenshot of the phone screen (the main app or whichever VeloGram clone is currently on screen) and return the image to the MCP caller as an image content block. With chat (exact username or dialog id) that chat is opened on screen first, then captured; without chat the current screen is captured as-is. Optional account targets that account's app (main:.. or c2:..c6:..). Fails with a clear error on protected/secret screens.",
                     props(prop("chat", "string", "optional chat to open on screen before capturing: exact username or dialog id"),
-                            prop("wake_screen", "boolean", "default false. A powered-off display renders nothing, so screenshot is black. true briefly wakes the display before capturing (lock screen may still show; bypasses it). Result reports screen_was_off.")),
+                            prop("wake_screen", "boolean", "default false. A powered-off display renders nothing, so screenshot is black. true briefly wakes the display before capturing (lock screen may still show; bypasses it). Result reports screen_was_off."),
+                            prop("account", "integer", ACCOUNT)),
                     req()));
             tools.put(def("start_bot",
                     "Start (activate) a bot by its exact username, with an optional deep-link start_param. Server-verified.",
@@ -746,6 +758,23 @@ public class VeloMcpTools {
         return propArray(name, description);
     }
 
+    private static JSONObject propChatArray(String name, String description)
+            throws Exception {
+        JSONObject schema = new JSONObject();
+        schema.put("type", "array");
+        JSONObject items = new JSONObject();
+        JSONArray types = new JSONArray();
+        types.put("string");
+        types.put("integer");
+        items.put("type", types);
+        schema.put("items", items);
+        schema.put("description", description);
+        JSONObject wrapper = new JSONObject();
+        wrapper.put("__name", name);
+        wrapper.put("__schema", schema);
+        return wrapper;
+    }
+
     private static JSONArray req(String... names) {
         JSONArray required = new JSONArray();
         for (String n : names) {
@@ -771,6 +800,10 @@ public class VeloMcpTools {
             if (name == null || name.isEmpty()) {
                 return errorResult("tool name is missing",
                         "invalid_arguments");
+            }
+            // Internal hub probe: which app's UI is in the foreground.
+            if ("__velo_ui_state".equals(name)) {
+                return resultToMcp(VeloRuntime.uiState().toString());
             }
             // velo40 Add-Account login: handled before account
             // resolution on purpose. login_start's "phone" is the
@@ -1081,6 +1114,15 @@ public class VeloMcpTools {
             case "set_profile":
             case "take_screenshot":
                 return 90;
+            case "delete_chats": {
+                if (args.optBoolean("select_all", false)
+                        || args.optBoolean("all", false)) {
+                    return 600;
+                }
+                int count = args.optJSONArray("chats") == null
+                        ? 1 : args.optJSONArray("chats").length();
+                return clampLong(120 + 6L * count, 120, 600);
+            }
             case "velo_status":
             case "get_me":
             case "send_typing":
@@ -2450,6 +2492,7 @@ public class VeloMcpTools {
             case "delete_messages":
             case "delete_chat_history":
             case "leave_chat":
+            case "delete_chats":
             case "set_dialog_pin":
             case "set_dialog_mute":
             case "set_dialog_archive":
@@ -2602,6 +2645,41 @@ public class VeloMcpTools {
                 String chatError = explicitTargetError(name, args, "chat", account);
                 if (chatError != null) {
                     return chatError;
+                }
+                if (!args.optBoolean("confirm", false)) {
+                    return name + " refused: confirm=true is required for "
+                            + "this destructive action. Retry with "
+                            + "confirm=true to proceed.";
+                }
+                return null;
+            }
+            case "delete_chats": {
+                boolean selectAll = args.optBoolean("select_all", false)
+                        || args.optBoolean("all", false);
+                JSONArray chats = args.optJSONArray("chats");
+                if (chats != null && chats.length() > 0) {
+                    if (chats.length() > 500) {
+                        return name + " refused: too many chats in one call "
+                                + "(max 500)";
+                    }
+                    for (int i = 0; i < chats.length(); i++) {
+                        Object raw = chats.opt(i);
+                        String value = raw instanceof Number
+                                ? String.valueOf(((Number) raw).longValue())
+                                : String.valueOf(raw == null ? "" : raw);
+                        if (isAmbiguousTarget(value)) {
+                            return name + " refused: chats[" + i + "] must "
+                                    + "name a chat explicitly (exact username "
+                                    + "without @, numeric dialog id, or t.me "
+                                    + "link). " + candidatesText(account);
+                        }
+                    }
+                } else if (!selectAll) {
+                    String chatError = explicitTargetError(name, args, "chat",
+                            account);
+                    if (chatError != null) {
+                        return chatError;
+                    }
                 }
                 if (!args.optBoolean("confirm", false)) {
                     return name + " refused: confirm=true is required for "
