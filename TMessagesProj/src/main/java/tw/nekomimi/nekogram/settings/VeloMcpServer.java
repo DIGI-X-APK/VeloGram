@@ -417,7 +417,7 @@ public class VeloMcpServer {
                         future.cancel(true);
                         if ("report".equals(toolName)) {
                             // velo38 audit: the report may already
-                            // have been filed; never claim false.
+                            // have been filed; report the real state.
                             toolResult = toolErrorResult("tool \"report"
                                     + "\" timed out after "
                                     + timeoutSeconds + " seconds; "
@@ -444,7 +444,7 @@ public class VeloMcpServer {
                                         + cause.getMessage()
                                         + " (the report may already "
                                         + "have been filed; do not "
-                                        + "blindly retry)",
+                                        + "retry without checking)",
                                         "telegram_error", "unknown")
                                 : toolErrorResult("tool \"" + toolName
                                         + "\" failed: "

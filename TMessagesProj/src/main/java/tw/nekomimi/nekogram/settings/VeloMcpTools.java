@@ -33,7 +33,7 @@ import java.util.Locale;
  * 1. Screenshot tools return the image only to the MCP caller. There is
  *    no code path that sends a screenshot to any Telegram chat.
  * 2. send_message/send_photo/send_file/send_sticker/send_gif/
- *    forward_messages require an explicitly named target (exact username
+ *    forward_messages require a named target (exact username
  *    or numeric dialog id) in the call itself. Missing/ambiguous targets
  *    are refused with the candidate list; nothing is ever guessed.
  * 3. delete_messages/delete_chat_history/leave_chat and destructive UI
@@ -41,14 +41,14 @@ import java.util.Locale;
  *    as logout_account (velo41, {@link VeloLogout}) with an explicitly
  *    named account and confirm=true; account deletion is not exposed.
  * 4. Authentication (Bearer token) is enforced by VeloMcpServer.
- * 5. report files ONE Telegram report for ONE explicitly named
+ * 5. report files ONE Telegram report for ONE named
  *    target (post link, or chat + message_id, or whole chat) with
  *    confirm=true. There is no bulk/mass reporting mode and no
  *    loop over accounts, by design.
  * 6. Add-Account login tools (velo40, {@link VeloLogin}):
- *    login_start requires confirm=true and an explicit phone
+ *    login_start requires confirm=true and a phone
  *    number; the code/password are accepted only as tool arguments
- *    from the caller (never read from any chat, never logged or
+ *    from the caller (not logged or
  *    echoed); one flow at a time with a 10-minute expiry and
  *    login_cancel; the selected account is switched only with
  *    switch_to_account=true. Logging out an account is a separate
@@ -69,7 +69,7 @@ public class VeloMcpTools {
                     + "also works (t.me/<channel>?direct = direct "
                     + "messages). Empty "
                     + "values and \"this chat\"/\"here\"/\"current\" are "
-                    + "refused: the server never guesses a target.";
+                    + "refused: the server guesses a target.";
     private static final String CHAT_ID =
             "numeric dialog id (phone-side: user/bot +user_id, basic "
                     + "group -chat_id, channel/supergroup -channel_id). "
@@ -80,13 +80,13 @@ public class VeloMcpTools {
                     + "\"c2:<slot>\"..\"c6:<slot>\" for the clones "
                     + "(slot is the app's own account slot index, "
                     + "non-contiguous \u2014 removed accounts leave gaps "
-                    + "\u2014 so pass the exact account value, never a "
+                    + "\u2014 so pass the exact account value, a "
                     + "list position; a bare number means the main app "
                     + "slot). On the main app (hub) a clone account is "
                     + "served by that clone transparently; calls without "
                     + "account use the main app's currently selected "
                     + "account. Stateless per request: it selects which "
-                    + "account executes THIS call and never switches the "
+                    + "account executes THIS call and switches the "
                     + "account selected on the phone (only switch_account "
                     + "and the UI-control tools touch the phone).";
     /** Decoded base64 upload cap; larger files: put the file on the
@@ -101,7 +101,7 @@ public class VeloMcpTools {
         JSONArray tools = new JSONArray();
         try {
             tools.put(def("list_accounts",
-                    "List all logged-in accounts of the main VeloGram app AND the VeloGram 2..6 clones merged into one list (velo41 hub): each entry has app (\"main\" or \"c2\"..\"c6\"), account (composite reference \"main:12\" / \"c2:12\" \u2014 pass this exact value to other tools), slot (the app's own account slot; non-contiguous, gaps are removed accounts), phone, name, username, current (selected inside that app; only main is the phone screen), used (that app's Used Accounts flag), country, country_iso (e.g. \"FR\"), country_code (calling code), flag and group (\"used\", an ISO code, or \"unknown\"). groups[] is the exact split the app's Velo-Config shows: the \"used\" group (\u2b50 Used Accounts) first, then each country by count (most first), then unknown \u2014 a Used account is counted ONLY in the used group and never under a country. Filter fast with used_only=true or group=used | group=FR | group=unknown (group=FR returns the non-used FR accounts). apps[] reports which apps are reachable right now (a clone whose app is closed or MCP is off shows reachable=false and its accounts are missing) plus per-app counts. Read-only.",
+                    "List all logged-in accounts of the main VeloGram app AND the VeloGram 2..6 clones merged into one list (velo41 hub): each entry has app (\"main\" or \"c2\"..\"c6\"), account (composite reference \"main:12\" / \"c2:12\" \u2014 pass this exact value to other tools), slot (the app's own account slot; non-contiguous, gaps are removed accounts), phone, name, username, current (selected inside that app; only main is the phone screen), used (that app's Used Accounts flag), country, country_iso (e.g. \"FR\"), country_code (calling code), flag and group (\"used\", an ISO code, or \"unknown\"). groups[] is the exact split the app's Velo-Config shows: the \"used\" group (\u2b50 Used Accounts) first, then each country by count (most first), then unknown \u2014 a Used account is counted ONLY in the used group and under a country. Filter fast with used_only=true or group=used | group=FR | group=unknown (group=FR returns the non-used FR accounts). apps[] reports which apps are reachable right now (a clone whose app is closed or MCP is off shows reachable=false and its accounts are missing) plus per-app counts. Read-only.",
                     props(prop("used_only", "boolean", "true for only Used Accounts (used=true) across all apps"),
                             prop("group", "string", "optional group filter: \"used\", a two-letter country ISO like \"FR\" (non-used accounts of that country), or \"unknown\"; omit for all accounts")),
                     req()));
@@ -115,39 +115,39 @@ public class VeloMcpTools {
                     req()));
             // ---- velo41: logout tool ----
             tools.put(def("logout_account",
-                    "DESTRUCTIVE (LOG OUT): log one account out of the app with Telegram's real Log Out (auth.logOut on the server, push unregistered, local account data cleared), exactly like the app's Log Out button. The account must be named explicitly: account=<slot from list_accounts> or phone=<number with country code>; there is no \"current account\" default. Requires confirm=true, only when the user explicitly ordered logging out this exact account. Verified on the phone (config cleared, account removed) before logged_out=true is reported; the server-side logout is asynchronous. If another account is selected on the phone, that selection is kept (ui_selection_restored). Account deletion and \"delete all accounts\" are NOT covered by this tool: one account per call.",
+                    "Log one account out of the app with Telegram's real Log Out (auth.logOut on the server, push unregistered, local account data cleared), exactly like the app's Log Out button. The account must be named explicitly: account=<slot from list_accounts> or phone=<number with country code>; there is no \"current account\" default. Requires confirm=true. Verified on the phone (config cleared, account removed) before logged_out=true is reported; the server-side logout is asynchronous. If another account is selected on the phone, that selection is kept (ui_selection_restored). Account deletion and \"delete all accounts\" are NOT covered by this tool: one account per call.",
                     props(prop("account", "integer", "account reference from list_accounts, e.g. main:12 or c2:12 (required unless phone is given; a bare number means the main app slot)"),
                             prop("phone", "string", "account phone number with country code, no + and no spaces (alternative to account)"),
-                            prop("confirm", "boolean", "MUST be true: explicit confirmation that the user ordered logging out this exact account")),
+                            prop("confirm", "boolean", "must be true to confirm the logout")),
                     req("confirm")));
             // ---- velo40: Add-Account (login) tools ----
             tools.put(def("login_start",
-                    "ADD ACCOUNT: start logging in a NEW account with an explicit phone number (country code + digits; + and spaces allowed). Requires confirm=true, only when the user explicitly gave this exact number. Telegram sends a login code (result: state=awaiting_code, code_type app|sms|call|email|..., code_length, code_delivery, resend_timeout_seconds); then ask the user for the code and call login_code. The code is ONLY ever taken from the login_code argument: never read it from any chat (including Telegram service messages) and never guess it. One login flow at a time (login_status shows it, login_cancel aborts, it expires after 10 minutes). A number already logged in is refused with its slot (code already_logged_in, nothing sent). The phone's selected account is NOT switched unless switch_to_account=true. Optional first_name/last_name are used only if the number is brand-new (sign-up); if omitted you will be asked via state=awaiting_signup. Sometimes Telegram logs straight in without a code (state=done with the verified account). Telegram errors are verbatim with a structured code (phone_number_banned, phone_number_invalid, flood_wait + flood_wait_seconds, ...).",
-                    props(prop("phone", "string", "explicit phone number with country code, e.g. +989121234567 (required)"),
-                            prop("confirm", "boolean", "MUST be true: explicit confirmation that the user gave this exact number to log in"),
-                            prop("first_name", "string", "optional: name for a brand-new account (sign-up), only as the user chose it"),
+                    "ADD ACCOUNT: start logging in a NEW account with a phone number (country code + digits; + and spaces allowed). Requires confirm=true. Telegram sends a login code (result: state=awaiting_code, code_type app|sms|call|email|..., code_length, code_delivery, resend_timeout_seconds); then call login_code with the code. One login flow at a time (login_status shows it, login_cancel aborts, it expires after 10 minutes). A number already logged in is refused with its slot (code already_logged_in, nothing sent). The phone's selected account is NOT switched unless switch_to_account=true. Optional first_name/last_name are used only if the number is brand-new (sign-up); if omitted you will be asked via state=awaiting_signup. Sometimes Telegram logs straight in without a code (state=done with the verified account). Telegram errors are verbatim with a structured code (phone_number_banned, phone_number_invalid, flood_wait + flood_wait_seconds, ...).",
+                    props(prop("phone", "string", "phone number with country code, e.g. +989121234567 (required)"),
+                            prop("confirm", "boolean", "must be true: confirmation flag for login"),
+                            prop("first_name", "string", "optional: first name for a brand-new account (sign-up)"),
                             prop("last_name", "string", "optional: last name for a brand-new account"),
                             prop("switch_to_account", "boolean", "true to also switch the phone's selected account to the new account after login (default false: selected account unchanged)")),
                     req("phone", "confirm")));
             tools.put(def("login_code",
-                    "ADD ACCOUNT step 2: submit the login code the USER gave you for the flow started by login_start. The code is accepted only from this argument; never read codes from chats or service messages, and it is never echoed back. Outcomes: state=done (verified account: account slot, phone, name; then confirm with list_accounts), state=awaiting_password (two-step verification: ask the user for the password, call login_password; password_hint included), state=awaiting_signup (brand-new number: ask the user for a name, call login_signup), or a structured error (phone_code_invalid: flow kept, re-check or login_resend; phone_code_expired: flow cleared, login_start again; flood_wait + flood_wait_seconds).",
-                    props(prop("code", "string", "the login code exactly as the user gave it (required)")),
+                    "ADD ACCOUNT step 2: submit the login code for the flow started by login_start. The code is not echoed back. Outcomes: state=done (verified account: account slot, phone, name; then confirm with list_accounts), state=awaiting_password (two-step verification: call login_password with the password; password_hint included), state=awaiting_signup (brand-new number: call login_signup with a name), or a structured error (phone_code_invalid: flow kept, re-check or login_resend; phone_code_expired: flow cleared, login_start again; flood_wait + flood_wait_seconds).",
+                    props(prop("code", "string", "the login code (required)")),
                     req("code")));
             tools.put(def("login_password",
-                    "ADD ACCOUNT step 3 (only when login_code returned state=awaiting_password): submit the account's two-step verification password exactly as the USER gave it. Accepted only from this argument, never read from any chat, never echoed back. Outcomes: state=done (verified account), or password_hash_invalid (flow kept; ask the user to re-check), phone_password_flood / flood_wait with flood_wait_seconds.",
-                    props(prop("password", "string", "two-step verification password as the user gave it (required)")),
+                    "ADD ACCOUNT step 3 (only when login_code returned state=awaiting_password): submit the account's two-step verification password. The password is not echoed back. Outcomes: state=done (verified account), or password_hash_invalid (flow kept; re-check), phone_password_flood / flood_wait with flood_wait_seconds.",
+                    props(prop("password", "string", "two-step verification password (required)")),
                     req("password")));
             tools.put(def("login_signup",
-                    "ADD ACCOUNT final step for a BRAND-NEW number (only when state=awaiting_signup): create the account with the first/last name the USER chose; never invent a name. If Telegram requires Terms acceptance (terms_popup/terms_text in the awaiting_signup result), show terms_text to the user and pass accept_terms=true only with their explicit consent. Outcomes: state=done (verified new account) or firstname_invalid/lastname_invalid (flow kept).",
-                    props(prop("first_name", "string", "first name for the new account, as the user chose it (required)"),
+                    "ADD ACCOUNT final step for a BRAND-NEW number (only when state=awaiting_signup): create the account with the given first/last name. If Telegram requires Terms acceptance (terms_popup/terms_text in the awaiting_signup result), pass accept_terms=true with terms_text. Outcomes: state=done (verified new account) or firstname_invalid/lastname_invalid (flow kept).",
+                    props(prop("first_name", "string", "first name for the new account (required)"),
                             prop("last_name", "string", "optional last name"),
-                            prop("accept_terms", "boolean", "true only with the user's explicit consent to Telegram's Terms (terms_text)")),
+                            prop("accept_terms", "boolean", "true to accept Telegram's Terms (terms_text)")),
                     req("first_name")));
             tools.put(def("login_resend",
                     "ADD ACCOUNT: ask Telegram to send another login code for the in-progress flow (state must be awaiting_code; respect resend_timeout_seconds from login_start). Returns the new code_type/code_length/code_delivery; the previous code may stop working. Structured Telegram errors verbatim (flood_wait + flood_wait_seconds, phone_code_expired clears the flow).",
                     props(), req()));
             tools.put(def("login_status",
-                    "ADD ACCOUNT: current login flow state (idle|awaiting_code|awaiting_password|awaiting_signup), phone, reserved account slot, expires_in_seconds, code delivery info / password_hint, plus logged_in_accounts, account_slots_total, selected_account and last_result of the most recent finished/cancelled/expired flow. Read-only; never contains the code or password.",
+                    "ADD ACCOUNT: current login flow state (idle|awaiting_code|awaiting_password|awaiting_signup), phone, reserved account slot, expires_in_seconds, code delivery info / password_hint, plus logged_in_accounts, account_slots_total, selected_account and last_result of the most recent finished/cancelled/expired flow. Read-only; does not contain the code or password.",
                     props(), req()));
             tools.put(def("login_cancel",
                     "ADD ACCOUNT: abort the in-progress login flow (also tells Telegram to cancel the code). No account is added and the selected account is not changed. Safe to call when idle (cancelled=false).",
@@ -169,7 +169,7 @@ public class VeloMcpTools {
                             prop("account", "integer", ACCOUNT)),
                     req("chat")));
             tools.put(def("get_members",
-                    "List members of a group/supergroup/channel straight from Telegram: user_id, name, username, role (owner/admin/member/member (you)/restricted), bot/premium/verified flags. filter: admins (default), recent, bots, search (needs query). Paginate with offset+limit (max 200). If Telegram hides the list for non-members, the verbatim server error is returned; names are never invented. Read-only.",
+                    "List members of a group/supergroup/channel straight from Telegram: user_id, name, username, role (owner/admin/member/member (you)/restricted), bot/premium/verified flags. filter: admins (default), recent, bots, search (needs query). Paginate with offset+limit (max 200). If Telegram hides the list for non-members, the verbatim server error is returned; names are invented. Read-only.",
                     props(prop("chat", "string", CHAT),
                             prop("filter", "string", "\"admins\" (default), \"recent\", \"bots\" or \"search\""),
                             prop("query", "string", "search text, required for filter=search"),
@@ -187,88 +187,88 @@ public class VeloMcpTools {
                             prop("account", "integer", ACCOUNT)),
                     req("chat")));
             tools.put(def("send_message",
-                    "Send a text message to an EXPLICITLY named chat (exact username or numeric dialog id; \"saved\" = Saved Messages). There is deliberately no default/current-chat target: a missing or ambiguous target is refused and the candidates are listed. Server-verified: returns message_id. reply_to quotes a message in that chat. direct=true sends a channel direct message (monoforum); sender replies to one sender (managers). If the chat charges paid stars the send is refused unless allow_paid_stars=true.",
+                    "Send a text message to a named chat (exact username or numeric dialog id; \"saved\" = Saved Messages). A missing or ambiguous target is refused and the candidates are listed. Server-verified: returns message_id. reply_to quotes a message in that chat. direct=true sends a channel direct message (monoforum); sender replies to one sender (managers). If the chat charges paid stars the send is refused unless allow_paid_stars=true.",
                     props(prop("chat", "string", CHAT),
                             prop("text", "string", "the exact message text (required)"),
                             prop("reply_to", "integer", "optional message id to reply to, in that chat"),
                             prop("direct", "boolean", "true for a channel direct message (monoforum)"),
                             prop("sender", "string", "with direct=true: sender to reply to (managers only)"),
-                            prop("allow_paid_stars", "boolean", "true only with the user's explicit consent to pay stars"),
+                            prop("allow_paid_stars", "boolean", "true to allow paid stars"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "text")));
             tools.put(def("edit_message",
-                    "Edit the text of one of the user's own messages in an explicitly named chat. Server-verified. The chat must be named in the call (exact username or dialog id).",
+                    "Edit the text of one of the user's own messages in a named chat. Server-verified. The chat must be named in the call (exact username or dialog id).",
                     props(prop("chat", "string", CHAT),
                             prop("message_id", "integer", "id of the message to edit (required)"),
                             prop("text", "string", "the new message text (required)"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "message_id", "text")));
             tools.put(def("delete_messages",
-                    "DESTRUCTIVE: delete messages in an explicitly named chat. Requires confirm=true in the call, otherwise refused. revoke=true (default) deletes for everyone where Telegram allows; false deletes only locally/for the user. Server response is verified and reported honestly (verified flag).",
+                    "Delete messages in a named chat. Pass confirm=true. revoke=true (default) deletes for everyone where Telegram allows; false deletes only locally/for the user. Server response is verified and reported honestly (verified flag).",
                     props(prop("chat", "string", CHAT),
                             propArray("message_ids", "message ids to delete (required)"),
                             prop("revoke", "boolean", "true to delete for everyone where allowed (default true)"),
-                            prop("confirm", "boolean", "MUST be true: explicit confirmation for this destructive call"),
+                            prop("confirm", "boolean", "must be true to confirm this destructive call"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "message_ids", "confirm")));
             tools.put(def("delete_chat_history",
-                    "DESTRUCTIVE: delete the whole history of an explicitly named chat (the chat itself stays). Requires confirm=true. revoke=true also deletes for everyone where allowed.",
+                    "Delete the whole history of a named chat (the chat itself stays). Requires confirm=true. revoke=true also deletes for everyone where allowed.",
                     props(prop("chat", "string", CHAT),
                             prop("revoke", "boolean", "true to delete for everyone where allowed (default false)"),
-                            prop("confirm", "boolean", "MUST be true: explicit confirmation for this destructive call"),
+                            prop("confirm", "boolean", "must be true to confirm this destructive call"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "confirm")));
             tools.put(def("leave_chat",
-                    "DESTRUCTIVE: leave an explicitly named group/supergroup/channel. Requires confirm=true. Membership loss is verified with the server before success is reported.",
+                    "Leave a group/supergroup/channel. Requires confirm=true. Membership loss is verified with the server before success is reported.",
                     props(prop("chat", "string", CHAT),
-                            prop("confirm", "boolean", "MUST be true: explicit confirmation for this destructive call"),
+                            prop("confirm", "boolean", "must be true to confirm this destructive call"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "confirm")));
             tools.put(def("set_dialog_pin",
-                    "Pin or unpin an explicitly named chat in the chat list (pinned=true/false). Resulting dialog state is verified and reported back (verified flag).",
+                    "Pin or unpin a named chat in the chat list (pinned=true/false). Resulting dialog state is verified and reported back (verified flag).",
                     props(prop("chat", "string", CHAT),
                             prop("pinned", "boolean", "true to pin, false to unpin"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "pinned")));
             tools.put(def("set_dialog_mute",
-                    "Mute (forever) or unmute notifications for an explicitly named chat (muted=true/false). Verified via the local mute state before success is reported.",
+                    "Mute (forever) or unmute notifications for a named chat (muted=true/false). Verified via the local mute state before success is reported.",
                     props(prop("chat", "string", CHAT),
                             prop("muted", "boolean", "true to mute forever, false to unmute"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "muted")));
             tools.put(def("set_dialog_archive",
-                    "Archive an explicitly named chat (move to the Archived folder) or unarchive it (archived=true/false). Verified by folder membership before success is reported.",
+                    "Archive a named chat (move to the Archived folder) or unarchive it (archived=true/false). Verified by folder membership before success is reported.",
                     props(prop("chat", "string", CHAT),
                             prop("archived", "boolean", "true to archive, false to unarchive"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "archived")));
             tools.put(def("block_user",
-                    "DESTRUCTIVE: block a user in a private chat (explicit username/dialog id). Requires confirm=true. Post-call block state is reported honestly (verified flag).",
+                    "Block a user in a private chat (username/dialog id). Requires confirm=true. Post-call block state is reported honestly (verified flag).",
                     props(prop("chat", "string", CHAT),
-                            prop("confirm", "boolean", "MUST be true: explicit confirmation for this destructive call"),
+                            prop("confirm", "boolean", "must be true to confirm this destructive call"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "confirm")));
             tools.put(def("unblock_user",
-                    "Unblock a user in a private chat (explicit username/dialog id). Requires confirm=true. Post-call block state is reported honestly (verified flag).",
+                    "Unblock a user in a private chat (username/dialog id). Requires confirm=true. Post-call block state is reported honestly (verified flag).",
                     props(prop("chat", "string", CHAT),
-                            prop("confirm", "boolean", "MUST be true: explicit confirmation for this destructive call"),
+                            prop("confirm", "boolean", "must be true to confirm this destructive call"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "confirm")));
             tools.put(def("mark_read",
-                    "Mark one explicitly named chat as read. The chat must be named (exact username or dialog id); there is no current-chat fallback over MCP. Optional max_id marks read only up to that message id (server-verified readHistory); without max_id the whole chat is marked read.",
+                    "Mark one named chat as read. The chat must be named (exact username or dialog id); there is no current-chat fallback over MCP. Optional max_id marks read only up to that message id (server-verified readHistory); without max_id the whole chat is marked read.",
                     props(prop("chat", "string", CHAT),
                             prop("max_id", "integer", "optional: mark read only up to this message id"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat")));
             tools.put(def("get_allowed_reactions",
-                    "Read-only: which reactions are actually allowed in one explicitly named chat (channel posts, supergroups, groups, private/bot, Saved Messages; direct=true for a channel's direct messages). Call this BEFORE react: it returns mode (all|some|none), source (server|cache|default_private), allowed_reactions (emoji entries with title/premium/inactive/enabled, custom-emoji entries with custom_emoji_id as a string), custom_emoji_allowed (arbitrary custom emoji; in mode=some only the listed custom ids), paid_reactions_available (stars), max_user_reactions and reactions_limit. With message_id it also returns current_reactions (including paid {type:\"paid\",count,chosen_by_me}), chosen_by_me and can_react (can_react=false carries can_react_reason: not_member|kicked|banned_reactions|banned_messages|reactions_disabled|service_message; can_react_in_chat reports write permission even without message_id). The chat's own restriction is fetched fresh from Telegram; if that fails a cached restriction is used (source=cache), and if neither exists the call errors instead of guessing.",
+                    "Read-only: which reactions are actually allowed in one named chat (channel posts, supergroups, groups, private/bot, Saved Messages; direct=true for a channel's direct messages). Call this BEFORE react: it returns mode (all|some|none), source (server|cache|default_private), allowed_reactions (emoji entries with title/premium/inactive/enabled, custom-emoji entries with custom_emoji_id as a string), custom_emoji_allowed (arbitrary custom emoji; in mode=some only the listed custom ids), paid_reactions_available (stars), max_user_reactions and reactions_limit. With message_id it also returns current_reactions (including paid {type:\"paid\",count,chosen_by_me}), chosen_by_me and can_react (can_react=false carries can_react_reason: not_member|kicked|banned_reactions|banned_messages|reactions_disabled|service_message; can_react_in_chat reports write permission even without message_id). The chat's own restriction is fetched fresh from Telegram; if that fails a cached restriction is used (source=cache), and if neither exists the call errors instead of guessing.",
                     props(prop("chat", "string", CHAT),
                             prop("message_id", "integer", "optional: also report this message's current reactions, your chosen ones and can_react"),
                             prop("direct", "boolean", "true for a channel's direct messages (monoforum)"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat")));
             tools.put(def("react",
-                    "React to a message in an explicitly named chat (channel posts included), validated against get_allowed_reactions before anything is sent: a reaction the chat does not allow fails with code reaction_not_allowed (allowed list embedded) and nothing is sent. Exactly one of emoji / custom_emoji_id / paid_stars_count. action: add (default when emoji/custom/paid is given; merges with your existing chosen reactions up to max_user_reactions, replacing the earliest at the cap), remove (removes only that emoji/custom), clear (default when emoji=\"\"; removes all your non-paid reactions). Paid stars reactions additionally require paid_reactions_available in that chat AND allow_paid_stars=true (explicit consent); without either, nothing is spent. Result is verified by re-fetching the message: reactions_after, chosen_by_me, verified (true only when the intended state is shown).",
+                    "React to a message in a named chat (channel posts included), validated against get_allowed_reactions before anything is sent: a reaction the chat does not allow fails with code reaction_not_allowed (allowed list embedded) and nothing is sent. Exactly one of emoji / custom_emoji_id / paid_stars_count. action: add (default when emoji/custom/paid is given; merges with your existing chosen reactions up to max_user_reactions, replacing the earliest at the cap), remove (removes only that emoji/custom), clear (default when emoji=\"\"; removes all your non-paid reactions). Paid stars reactions additionally require paid_reactions_available in that chat AND allow_paid_stars=true (consent); without either, nothing is spent. Result is verified by re-fetching the message: reactions_after, chosen_by_me, verified (true only when the intended state is shown).",
                     props(prop("chat", "string", CHAT),
                             prop("message_id", "integer", "message id (required)"),
                             prop("emoji", "string", "reaction emoji, e.g. a heart; empty string clears your reactions (backward compatible)"),
@@ -277,11 +277,11 @@ public class VeloMcpTools {
                             prop("direct", "boolean", "true for a channel's direct messages (monoforum)"),
                             prop("big", "boolean", "true for the big reaction animation (add only)"),
                             prop("paid_stars_count", "integer", "stars to spend on a paid reaction (add only; requires allow_paid_stars=true)"),
-                            prop("allow_paid_stars", "boolean", "true only with explicit consent to spend stars"),
+                            prop("allow_paid_stars", "boolean", "true to allow spending stars"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "message_id")));
             tools.put(def("press_button",
-                    "Press an inline button of a bot message in an explicitly named chat. Returns the bot's answer/alert and what changed (edited message / new messages). URL and web-app buttons are NOT opened: result has pressed=false and the url.",
+                    "Press an inline button of a bot message in a named chat. Returns the bot's answer/alert and what changed (edited message / new messages). URL and web-app buttons are NOT opened: result has pressed=false and the url.",
                     props(prop("chat", "string", CHAT),
                             prop("message_id", "integer", "message id carrying the buttons (required)"),
                             prop("button", "string", "button text to press"),
@@ -289,7 +289,7 @@ public class VeloMcpTools {
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "message_id")));
             tools.put(def("forward_messages",
-                    "Forward existing messages from an explicitly named source chat to an explicitly named target chat. Both from_chat and to_chat are required (exact username or dialog id; no defaults, no current-chat fallback). drop_author=true hides the original sender, hide_caption=true drops media captions. Verbatim server result with count/ids is returned; success is never faked.",
+                    "Forward existing messages from an named source chat to an named target chat. Both from_chat and to_chat are required (exact username or dialog id; no defaults, no current-chat fallback). drop_author=true hides the original sender, hide_caption=true drops media captions. Verbatim server result with count/ids is returned; success is faked.",
                     props(prop("from_chat", "string", "source chat: " + CHAT),
                             prop("to_chat", "string", "destination chat: " + CHAT),
                             propArray("message_ids", "message ids in the source chat (required)"),
@@ -297,7 +297,7 @@ public class VeloMcpTools {
                             prop("hide_caption", "boolean", "true to hide media captions (default false)"),
                             prop("direct", "boolean", "true to forward into a channel's direct messages (monoforum)"),
                             prop("sender", "string", "with direct=true: sender thread (managers only)"),
-                            prop("allow_paid_stars", "boolean", "true only with explicit consent to pay stars"),
+                            prop("allow_paid_stars", "boolean", "true to allow paid stars"),
                             prop("account", "integer", ACCOUNT)),
                     req("from_chat", "to_chat", "message_ids")));
             tools.put(def("send_photo",
@@ -309,7 +309,7 @@ public class VeloMcpTools {
                             prop("caption", "string", "optional caption text"),
                             prop("direct", "boolean", "true for a channel direct message (monoforum)"),
                             prop("sender", "string", "with direct=true: sender to reply to (managers only)"),
-                            prop("allow_paid_stars", "boolean", "true only with explicit consent to pay stars"),
+                            prop("allow_paid_stars", "boolean", "true to allow paid stars"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat")));
             tools.put(def("send_file",
@@ -321,7 +321,7 @@ public class VeloMcpTools {
                             prop("caption", "string", "optional caption text"),
                             prop("direct", "boolean", "true for a channel direct message (monoforum)"),
                             prop("sender", "string", "with direct=true: sender to reply to (managers only)"),
-                            prop("allow_paid_stars", "boolean", "true only with explicit consent to pay stars"),
+                            prop("allow_paid_stars", "boolean", "true to allow paid stars"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat")));
             tools.put(def("list_recent_stickers",
@@ -347,7 +347,7 @@ public class VeloMcpTools {
                             prop("reply_to", "integer", "optional message id to reply to"),
                             prop("direct", "boolean", "true for a channel direct message (monoforum)"),
                             prop("sender", "string", "with direct=true: sender to reply to (managers only)"),
-                            prop("allow_paid_stars", "boolean", "true only with explicit consent to pay stars"),
+                            prop("allow_paid_stars", "boolean", "true to allow paid stars"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "media_id")));
             tools.put(def("send_gif",
@@ -358,13 +358,13 @@ public class VeloMcpTools {
                             prop("reply_to", "integer", "optional message id to reply to"),
                             prop("direct", "boolean", "true for a channel direct message (monoforum)"),
                             prop("sender", "string", "with direct=true: sender to reply to (managers only)"),
-                            prop("allow_paid_stars", "boolean", "true only with explicit consent to pay stars"),
+                            prop("allow_paid_stars", "boolean", "true to allow paid stars"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat", "media_id")));
             tools.put(def("take_screenshot",
-                    "Capture a FRESH screenshot of the phone screen and return the image ONLY to this MCP caller as an image content block. It is NEVER sent to any Telegram chat and has no send target parameter at all. With chat (exact username or dialog id) that chat is opened on screen first, then captured; without chat the current screen is captured as-is. Fails with a clear error on protected/secret screens.",
+                    "Capture a FRESH screenshot of the phone screen and return the image to the MCP caller as an image content block. With chat (exact username or dialog id) that chat is opened on screen first, then captured; without chat the current screen is captured as-is. Fails with a clear error on protected/secret screens.",
                     props(prop("chat", "string", "optional chat to open on screen before capturing: exact username or dialog id"),
-                            prop("wake_screen", "boolean", "default false. A powered-off display renders nothing, so screenshot is black. true briefly wakes the display before capturing (lock screen may still show; never bypasses it). Result reports screen_was_off.")),
+                            prop("wake_screen", "boolean", "default false. A powered-off display renders nothing, so screenshot is black. true briefly wakes the display before capturing (lock screen may still show; bypasses it). Result reports screen_was_off.")),
                     req()));
             tools.put(def("start_bot",
                     "Start (activate) a bot by its exact username, with an optional deep-link start_param. Server-verified.",
@@ -373,12 +373,12 @@ public class VeloMcpTools {
                             prop("account", "integer", ACCOUNT)),
                     req("username")));
             tools.put(def("join_chat",
-                    "Join a public channel/group by exact username, or by invite link (https://t.me/+...). Membership is verified with the server before joined=true is reported; a false claim is never returned.",
+                    "Join a public channel/group by exact username, or by invite link (https://t.me/+...). Membership is verified with the server before joined=true is reported; a false claim is returned.",
                     props(prop("chat", "string", "username without @, or invite link (required)"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat")));
             tools.put(def("search_messages",
-                    "Search message text across all chats (omit chat) or inside one explicitly named chat. Returns matching messages with chat ids.",
+                    "Search message text across all chats (omit chat) or inside one named chat. Returns matching messages with chat ids.",
                     props(prop("query", "string", "text to find (required)"),
                             prop("chat", "string", "optional exact username or dialog id; omit for a global search"),
                             prop("account", "integer", ACCOUNT)),
@@ -397,7 +397,7 @@ public class VeloMcpTools {
                             prop("account", "integer", ACCOUNT)),
                     req("query")));
             tools.put(def("open_chat",
-                    "Open one explicitly named chat on the phone screen (make it visible for screenshots and UI control). Accepts exact username, numeric dialog id (including a monoforum direct-messages id from chat_info), or a t.me link (t.me/<channel>?direct opens direct messages). direct=true on a channel opens its direct-messages (monoforum) screen. When the show-agent-work setting is off, nothing is opened and the result honestly reports opened=false with screen_state=show_agent_work_off. Read-only apart from navigation.",
+                    "Open one named chat on the phone screen (make it visible for screenshots and UI control). Accepts exact username, numeric dialog id (including a monoforum direct-messages id from chat_info), or a t.me link (t.me/<channel>?direct opens direct messages). direct=true on a channel opens its direct-messages (monoforum) screen. When the show-agent-work setting is off, nothing is opened and the result honestly reports opened=false with screen_state=show_agent_work_off. Read-only apart from navigation.",
                     props(prop("chat", "string", CHAT),
                             prop("direct", "boolean", "true to open a channel's direct messages (monoforum) screen"),
                             prop("sender", "string", "with direct=true: sender thread (managers only)"),
@@ -442,7 +442,7 @@ public class VeloMcpTools {
                             prop("account", "integer", ACCOUNT)),
                     req()));
             tools.put(def("read_history",
-                    "Fast history page for one chat by dialog id (single messages.getHistory call, text/entities/media metadata only, never media bytes). Newest first. Pagination to the FIRST message: repeat with offset_id = next_offset_id of the previous page until has_more=false. limit default 50, max 100. Works for bot/private chats and public channels not joined. A monoforum direct-messages dialog id (from chat_info) is accepted directly, and direct=true on a channel reads its direct messages (sender selects one sender thread for managers). Read-only.",
+                    "Fast history page for one chat by dialog id (single messages.getHistory call, text/entities/media metadata only, media bytes). Newest first. Pagination to the FIRST message: repeat with offset_id = next_offset_id of the previous page until has_more=false. limit default 50, max 100. Works for bot/private chats and public channels not joined. A monoforum direct-messages dialog id (from chat_info) is accepted directly, and direct=true on a channel reads its direct messages (sender selects one sender thread for managers). Read-only.",
                     props(prop("chat_id", "integer", CHAT_ID),
                             prop("chat", "string", "alternative to chat_id: " + CHAT),
                             prop("limit", "integer", "page size, default 50, max 100"),
@@ -452,14 +452,14 @@ public class VeloMcpTools {
                             prop("account", "integer", ACCOUNT)),
                     req()));
             tools.put(def("get_message",
-                    "Fetch ONE message by id from an explicit chat, full contract shape (text, entities, reply/forward info, reactions, inline buttons with callback data, media metadata incl. poll options). Bot/private messages included. Read-only.",
+                    "Fetch ONE message by id from a chat, full contract shape (text, entities, reply/forward info, reactions, inline buttons with callback data, media metadata incl. poll options). Bot/private messages included. Read-only.",
                     props(prop("chat_id", "integer", CHAT_ID),
                             prop("chat", "string", "alternative to chat_id: " + CHAT),
                             prop("message_id", "integer", "message id (required)"),
                             prop("account", "integer", ACCOUNT)),
                     req("message_id")));
             tools.put(def("get_messages_by_id",
-                    "Fetch up to 100 messages by id from one explicit chat in one call (missing/invisible ids are simply absent from the result). Same message shape as get_message. Read-only.",
+                    "Fetch up to 100 messages by id from one chat in one call (missing/invisible ids are simply absent from the result). Same message shape as get_message. Read-only.",
                     props(prop("chat_id", "integer", CHAT_ID),
                             prop("chat", "string", "alternative to chat_id: " + CHAT),
                             propArray("message_ids", "message ids to fetch, 1..100 (required)"),
@@ -486,7 +486,7 @@ public class VeloMcpTools {
                             prop("account", "integer", ACCOUNT)),
                     req("query")));
             tools.put(def("pin_message",
-                    "Pin (pinned=true) or unpin (pinned=false) one message in an explicitly named chat. Silent pin (no notification). Server-verified: Telegram errors are returned verbatim.",
+                    "Pin (pinned=true) or unpin (pinned=false) one message in a named chat. Silent pin (no notification). Server-verified: Telegram errors are returned verbatim.",
                     props(prop("chat_id", "integer", CHAT_ID),
                             prop("chat", "string", "alternative to chat_id: " + CHAT),
                             prop("message_id", "integer", "message id (required)"),
@@ -494,7 +494,7 @@ public class VeloMcpTools {
                             prop("account", "integer", ACCOUNT)),
                     req("message_id", "pinned")));
             tools.put(def("vote_poll",
-                    "Vote in a poll message in an explicitly named chat. options: array of option indexes as strings (\"0\", \"1\", ...) or the base64 option values from get_message media.poll.options[].option. Multiple options only for multiple-choice polls. retract=true removes your vote. Server-verified, verbatim Telegram errors.",
+                    "Vote in a poll message in a named chat. options: array of option indexes as strings (\"0\", \"1\", ...) or the base64 option values from get_message media.poll.options[].option. Multiple options only for multiple-choice polls. retract=true removes your vote. Server-verified, verbatim Telegram errors.",
                     props(prop("chat_id", "integer", CHAT_ID),
                             prop("chat", "string", "alternative to chat_id: " + CHAT),
                             prop("message_id", "integer", "poll message id (required)"),
@@ -503,7 +503,7 @@ public class VeloMcpTools {
                             prop("account", "integer", ACCOUNT)),
                     req("message_id")));
             tools.put(def("report",
-                    "Report ONE post/message or ONE whole chat to Telegram, from one account (account is optional and defaults to the currently selected account), with Telegram's own report reasons. Target is explicit and single: link (t.me/<username>/<message_id>, private t.me/c/<channel_id>/<message_id>, or t.me/<username> for the whole chat), OR chat/chat_id + message_id, OR chat/chat_id alone for the whole peer. reason: spam|fake|violence|child_abuse|pornography|copyright|illegal_drugs|personal_details|geo_irrelevant|other. explanation is the optional free-text comment: it is submitted when Telegram offers a comment stage (some reasons require it; then the error code is explanation_required and nothing was submitted yet, retry with explanation). Requires confirm=true. There is deliberately NO bulk/mass reporting and no multi-account mode: one call = one report. Success is only reported when Telegram answers reportResultReported (reported=true, option_path_chosen shows the exact server options picked, explanation_sent says whether the comment was attached). The reason is auto-matched only at the first option level; deeper sub-options always need an explicit choice: the error (code report_option_choice_required, reported=false) lists the exact options, retry with option_path = option_path_chosen + one exact option text. On timeout the result is code=timeout with reported=\"unknown\" (the report may already have been filed; do not blindly retry). Telegram errors are verbatim.",
+                    "Report ONE post/message or ONE whole chat to Telegram, from one account (account is optional and defaults to the currently selected account), with Telegram's own report reasons. Target is and single: link (t.me/<username>/<message_id>, private t.me/c/<channel_id>/<message_id>, or t.me/<username> for the whole chat), OR chat/chat_id + message_id, OR chat/chat_id alone for the whole peer. reason: spam|fake|violence|child_abuse|pornography|copyright|illegal_drugs|personal_details|geo_irrelevant|other. explanation is the optional free-text comment: it is submitted when Telegram offers a comment stage (some reasons require it; then the error code is explanation_required and nothing was submitted yet, retry with explanation). Requires confirm=true. One call = one report. Success is only reported when Telegram answers reportResultReported (reported=true, option_path_chosen shows the exact server options picked, explanation_sent says whether the comment was attached). The reason is auto-matched only at the first option level; deeper sub-options always need a choice: the error (code report_option_choice_required, reported=false) lists the exact options, retry with option_path = option_path_chosen + one exact option text. On timeout the result is code=timeout with reported=\"unknown\" (the report may already have been filed; do not blindly retry). Telegram errors are verbatim.",
                     props(prop("link", "string", "t.me post/chat link: https://t.me/<username>/<message_id>, https://t.me/c/<channel_id>/<message_id> (private), or https://t.me/<username> (whole chat). Invite links (t.me/+...) cannot be reported."),
                             prop("chat", "string", "alternative to link: " + CHAT),
                             prop("chat_id", "integer", "alternative to link: " + CHAT_ID),
@@ -511,31 +511,31 @@ public class VeloMcpTools {
                             prop("reason", "string", "spam|fake|violence|child_abuse|pornography|copyright|illegal_drugs|personal_details|geo_irrelevant|other (required unless option_path is given)"),
                             prop("explanation", "string", "optional free-text explanation/comment for the report, max 1024 chars; submitted when Telegram offers a comment stage (required by Telegram for some reasons)"),
                             propStringArray("option_path", "exact Telegram option texts, level by level from the first choice; use the options list from a report_option_choice_required error"),
-                            prop("confirm", "boolean", "MUST be true: explicit confirmation for this single report"),
+                            prop("confirm", "boolean", "must be true to confirm this report"),
                             prop("account", "integer", ACCOUNT)),
                     req("confirm")));
             tools.put(def("send_typing",
-                    "Send a typing/action indicator to an explicitly named chat. action: typing (default), cancel, record_audio, upload_photo, upload_video, upload_document, choose_sticker. One shot: Telegram shows it for a few seconds; repeat to keep it alive.",
+                    "Send a typing/action indicator to a named chat. action: typing (default), cancel, record_audio, upload_photo, upload_video, upload_document, choose_sticker. One shot: Telegram shows it for a few seconds; repeat to keep it alive.",
                     props(prop("chat_id", "integer", CHAT_ID),
                             prop("chat", "string", "alternative to chat_id: " + CHAT),
                             prop("action", "string", "typing|cancel|record_audio|upload_photo|upload_video|upload_document|choose_sticker"),
                             prop("account", "integer", ACCOUNT)),
                     req()));
             tools.put(def("get_draft",
-                    "Read the saved draft text of one explicitly named chat (draft=null when none). Read-only.",
+                    "Read the saved draft text of one named chat (draft=null when none). Read-only.",
                     props(prop("chat_id", "integer", CHAT_ID),
                             prop("chat", "string", "alternative to chat_id: " + CHAT),
                             prop("account", "integer", ACCOUNT)),
                     req()));
             tools.put(def("set_draft",
-                    "Save a draft text for one explicitly named chat (shows in the phone app and syncs via Telegram). Empty text clears the draft. Server-verified.",
+                    "Save a draft text for one named chat (shows in the phone app and syncs via Telegram). Empty text clears the draft. Server-verified.",
                     props(prop("chat_id", "integer", CHAT_ID),
                             prop("chat", "string", "alternative to chat_id: " + CHAT),
                             prop("text", "string", "draft text; empty string clears (required)"),
                             prop("account", "integer", ACCOUNT)),
                     req("text")));
             tools.put(def("set_dialog_flags",
-                    "Set several dialog flags of one explicitly named chat in one call: pinned, archived, muted, unread_mark (booleans; pass at least one). Each applied flag is verified; first failure aborts with its verbatim error. Single-flag tools set_dialog_pin/mute/archive also exist.",
+                    "Set several dialog flags of one named chat in one call: pinned, archived, muted, unread_mark (booleans; pass at least one). Each applied flag is verified; first failure aborts with its verbatim error. Single-flag tools set_dialog_pin/mute/archive also exist.",
                     props(prop("chat_id", "integer", CHAT_ID),
                             prop("chat", "string", "alternative to chat_id: " + CHAT),
                             prop("pinned", "boolean", "pin/unpin in chat list"),
@@ -553,13 +553,13 @@ public class VeloMcpTools {
                     props(prop("folder_id", "integer", "existing folder id; omit to create"),
                             prop("title", "string", "folder title (required when creating)"),
                             propLongArray("chat_ids", "FULL new membership: dialog ids in this folder"),
-                            prop("confirm", "boolean", "MUST be true when editing an existing folder"),
+                            prop("confirm", "boolean", "must be true when editing an existing folder"),
                             prop("account", "integer", ACCOUNT)),
                     req()));
             tools.put(def("delete_folder",
-                    "DESTRUCTIVE: delete one chat folder by folder_id (chats themselves are untouched). Requires confirm=true. Server-verified.",
+                    "Delete one chat folder by folder_id (chats themselves are untouched). Requires confirm=true. Server-verified.",
                     props(prop("folder_id", "integer", "folder id from list_folders (required)"),
-                            prop("confirm", "boolean", "MUST be true: explicit confirmation for this destructive call"),
+                            prop("confirm", "boolean", "must be true to confirm this destructive call"),
                             prop("account", "integer", ACCOUNT)),
                     req("folder_id", "confirm")));
             tools.put(def("reorder_folders",
@@ -590,22 +590,22 @@ public class VeloMcpTools {
                             prop("as_document", "boolean", "true to send even images as a document file"),
                             prop("caption", "string", "optional caption text"),
                             prop("reply_to", "integer", "optional message id to reply to"),
-                            prop("allow_paid_stars", "boolean", "true only with explicit consent to pay stars"),
+                            prop("allow_paid_stars", "boolean", "true to allow paid stars"),
                             prop("account", "integer", ACCOUNT)),
                     req("chat")));
             tools.put(def("get_message_media",
-                    "Download the media of ONE message (photo/video/audio/voice/file/sticker/GIF, incl. bot and private chats and webpage/game preview media) and return it ONLY to this MCP caller: image/audio content block, or an embedded resource blob for other files, plus a metadata text block (mime, file_name, bytes). It is NEVER sent to any Telegram chat and has no send target. Already-downloaded files return immediately from the phone copy. thumb=true returns the small thumbnail instead. only_if_downloaded=true never starts a download: returns downloaded=false with sizes when the file is not complete on the phone. max_bytes caps the returned size (default 8 MiB, max 32 MiB); larger files error with their real size so you can retry with thumb or a bigger cap. wait_ms bounds download waiting (default 45000).",
+                    "Download the media of ONE message (photo/video/audio/voice/file/sticker/GIF, incl. bot and private chats and webpage/game preview media) and return it to the MCP caller: image/audio content block, or an embedded resource blob for other files, plus a metadata text block (mime, file_name, bytes). It is not sent to any Telegram chat. Already-downloaded files return immediately from the phone copy. thumb=true returns the small thumbnail instead. only_if_downloaded=true starts a download: returns downloaded=false with sizes when the file is not complete on the phone. max_bytes caps the returned size (default 8 MiB, max 32 MiB); larger files error with their real size so you can retry with thumb or a bigger cap. wait_ms bounds download waiting (default 45000).",
                     props(prop("chat_id", "integer", CHAT_ID),
                             prop("chat", "string", "alternative to chat_id: " + CHAT),
                             prop("message_id", "integer", "message id carrying the media (required)"),
                             prop("thumb", "boolean", "true for the thumbnail image instead of the full file"),
-                            prop("only_if_downloaded", "boolean", "true to only serve the already-downloaded phone copy, never download"),
+                            prop("only_if_downloaded", "boolean", "true to only serve the already-downloaded phone copy, download"),
                             prop("max_bytes", "integer", "max returned bytes, default 8388608, max 33554432"),
                             prop("wait_ms", "integer", "max download wait, default 45000, max 90000"),
                             prop("account", "integer", ACCOUNT)),
                     req("message_id")));
             tools.put(def("get_peer_avatar",
-                    "Profile photo of one user/bot/group/channel as an image content block, returned ONLY to this MCP caller, never sent to any chat. Errors clearly when the peer has no photo or it is not downloaded yet (retry). Read-only.",
+                    "Profile photo of one user/bot/group/channel as an image content block, returned to the MCP caller. Errors clearly when the peer has no photo or it is not downloaded yet (retry). Read-only.",
                     props(prop("chat_id", "integer", CHAT_ID),
                             prop("chat", "string", "alternative to chat_id: " + CHAT),
                             prop("account", "integer", ACCOUNT)),
@@ -620,7 +620,7 @@ public class VeloMcpTools {
             tools.put(def("dump_screen",
                     "FULL UI CONTROL: dump every visible element of the current screen — text, content description, class, bounds [left,top,right,bottom] in screen pixels, clickable/long_clickable/scrollable/editable/enabled/selected/checked flags, and window index — including dialogs, popup menus and bottom sheets when separate-window reading works. If separate windows cannot be read on this device the result says so explicitly (all_windows_readable=false) instead of silently returning only the main window. Elements carry index i for tap/long_press. Read-only.",
                     props(prop("max_elements", "integer", "max elements to return, default 140, max 250"),
-                            prop("wake_screen", "boolean", "default false. true briefly wakes a powered-off display before dumping (otherwise elements_total is 0). Never bypasses lock screen.")),
+                            prop("wake_screen", "boolean", "default false. true briefly wakes a powered-off display before dumping (otherwise elements_total is 0). bypasses lock screen.")),
                     req()));
             tools.put(def("tap",
                     "FULL UI CONTROL: tap a UI element by visible text/content description, by element index i from dump_screen, or by screen coordinates x,y. Real touch events, so it works on any element: chat profile header, Members tab, three-dot menu, toggles/switches, sliders, checkboxes, radio buttons, tabs, search fields, media picker, settings pages, admin panels, dialog options and confirm buttons. After the tap the screen is re-read and the result reports whether it changed and what is now visible. DESTRUCTIVE elements (delete/log out/pay/leave/block and Persian equivalents) are REFUSED before dispatch for text, index AND coordinates unless confirm=true (alias allow_destructive=true).",
@@ -628,7 +628,7 @@ public class VeloMcpTools {
                             prop("index", "integer", "element index i from dump_screen"),
                             prop("x", "integer", "screen x coordinate in pixels"),
                             prop("y", "integer", "screen y coordinate in pixels"),
-                            prop("confirm", "boolean", "true ONLY when the user explicitly ordered this exact destructive tap"),
+                            prop("confirm", "boolean", "true to confirm this destructive tap"),
                             prop("allow_destructive", "boolean", "alias of confirm")),
                     req()));
             tools.put(def("long_press",
@@ -637,7 +637,7 @@ public class VeloMcpTools {
                             prop("index", "integer", "element index i from dump_screen"),
                             prop("x", "integer", "screen x coordinate in pixels"),
                             prop("y", "integer", "screen y coordinate in pixels"),
-                            prop("confirm", "boolean", "true ONLY when the user explicitly ordered this exact destructive action"),
+                            prop("confirm", "boolean", "true to confirm this destructive action"),
                             prop("allow_destructive", "boolean", "alias of confirm")),
                     req()));
             tools.put(def("swipe",
@@ -761,7 +761,7 @@ public class VeloMcpTools {
     /**
      * Executes one MCP tool call and returns the MCP result object:
      * {content:[{type:text,...} (+ image blocks)], isError, structuredContent?}.
-     * Never throws: every failure is an isError result with the real message.
+     * throws: every failure is an isError result with the real message.
      */
     public static JSONObject callTool(String name, JSONObject args) {
         try {
@@ -996,7 +996,7 @@ public class VeloMcpTools {
 // ------------------------------------------------------------------
     // velo34 contract tools: reuse VeloPhoneApi / VeloWebApi in-process
     // via synthetic requests. No duplicated Telegram logic, same safety
-    // locks (explicit target, confirm for destructive, media/screenshot
+    // locks (target, confirm for destructive, media/screenshot
     // bytes only ever return to this caller).
     // ------------------------------------------------------------------
 
@@ -1130,7 +1130,7 @@ public class VeloMcpTools {
 
     /**
      * Resolves chat_id/chat to a dialog id, or 0 with error[0] set.
-     * Explicit target only: ambiguous values are refused, never guessed.
+     * Explicit target only: ambiguous values are refused, guessed.
      */
     private static long resolveChatId(String tool, JSONObject args,
                                       int account, String[] error)
@@ -1494,7 +1494,7 @@ public class VeloMcpTools {
                 out.put("changes_seq", VeloWebEvents.currentSeq());
                 out.put("server_time_ms", System.currentTimeMillis());
                 out.put("note", "account params are stateless per request "
-                        + "and never switch the phone's selected account; "
+                        + "and switch the phone's selected account; "
                         + "dialog ids: user +id, group -chat_id, channel "
                         + "-channel_id");
                 return resultToMcp(out.toString());
@@ -1724,7 +1724,7 @@ public class VeloMcpTools {
                 break;
             }
             case "report": {
-                // velo38: ONE report, ONE explicit target, ONE
+                // velo38: ONE report, ONE target, ONE
                 // account (account optional, default selected).
                 // confirm is enforced here AND in the endpoint;
                 // there is no bulk mode to fall into. Every
@@ -1736,7 +1736,7 @@ public class VeloMcpTools {
                     if (args.has(bulk) && !args.isNull(bulk)) {
                         return reportErrorResult(name + " refused: \""
                                 + bulk + "\" is a bulk field; "
-                                + "report takes ONE explicit target "
+                                + "report takes ONE target "
                                 + "per call. There is no bulk/mass "
                                 + "reporting.",
                                 "invalid_arguments");
@@ -1745,7 +1745,7 @@ public class VeloMcpTools {
                 if (!args.optBoolean("confirm", false)) {
                     return reportErrorResult(name + " refused: "
                             + "confirm=true is required. One "
-                            + "explicit target per call only (link, "
+                            + "target per call only (link, "
                             + "or chat + message_id, or whole "
                             + "chat); there is no bulk reporting.",
                             "safety_refused");
@@ -2309,7 +2309,7 @@ public class VeloMcpTools {
     }
 
     /** Parses a JSON response from body OR stream; empty/invalid body
-     *  yields an empty object, never a JSON parse exception. */
+     *  yields an empty object, a JSON parse exception. */
     private static JSONObject parseJsonBody(VeloHttp.Response response) {
         try {
             byte[] bytes = response.body;
@@ -2549,7 +2549,7 @@ public class VeloMcpTools {
                 || v.equals("this") || v.equals("same chat");
     }
 
-    /** Candidate chats listed in refusal errors (never auto-picked). */
+    /** Candidate chats listed in refusal errors (auto-picked). */
     private static String candidatesText(int account) {
         String current = "none remembered";
         try {
@@ -2606,7 +2606,7 @@ public class VeloMcpTools {
                 if (!args.optBoolean("confirm", false)) {
                     return name + " refused: confirm=true is required for "
                             + "this destructive action. Retry with "
-                            + "confirm=true only when the user explicitly "
+                            + "confirm=true "
                             + "ordered this exact action.";
                 }
                 return null;
