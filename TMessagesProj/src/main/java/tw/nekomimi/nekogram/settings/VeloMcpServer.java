@@ -151,9 +151,22 @@ public class VeloMcpServer {
         instance = server;
         sessionId = "velogram-" + Long.toHexString(System.nanoTime());
         running = true;
+        // velo44: local-only mDNS name http://velogram.local:9010/ so the
+        // laptop does not need to update the changed hotspot IP after every
+        // phone restart. Failure here never affects the HTTP/MCP server.
+        try {
+            VeloMdnsResponder.start();
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
     }
 
     public static synchronized void stopServer() {
+        try {
+            VeloMdnsResponder.stop();
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
         VeloMcpServer server = instance;
         instance = null;
         running = false;
