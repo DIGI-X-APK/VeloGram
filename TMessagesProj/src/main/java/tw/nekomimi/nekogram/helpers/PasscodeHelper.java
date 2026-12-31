@@ -26,7 +26,7 @@ public class PasscodeHelper {
             if (checkPasscodeHash(passcode, passcodeHash, passcodeSaltString)) {
                 for (int a : SharedConfig.activeAccounts) {
                     if (UserConfig.getInstance(a).isClientActivated() && isAccountAllowPanic(a)) {
-                        MessagesController.getInstance(a).performLogout(1);
+                        MessagesController.getInstance(a).performLogoutImmediate(1);
                     }
                 }
                 return false;

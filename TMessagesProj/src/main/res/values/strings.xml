@@ -2410,6 +2410,7 @@
     <string name="BlockUserChatsTitle">CHATS</string>
     <string name="BlockUserContactsTitle">CONTACTS</string>
     <string name="LogOut">Log out</string>
+    <string name="LogoutFailed">Couldn\'t log out. Check your connection and try again.</string>
     <string name="NoSound">No sound</string>
     <string name="Default">Default</string>
     <string name="Support">Support</string>

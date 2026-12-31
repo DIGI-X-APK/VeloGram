@@ -16761,25 +16761,135 @@ public class MessagesController extends BaseController implements NotificationCe
         }
     }
 
+    private static final int VELO_LOGOUT_MAX_ATTEMPTS = 4;
+    private static final long VELO_LOGOUT_ATTEMPT_TIMEOUT = 8000;
+    private boolean logoutInProgress;
+    private int logoutRequestToken;
+    private final ArrayList<Runnable> logoutDoneCallbacks = new ArrayList<>();
+
     public void performLogout(int type) {
+        performLogout(type, null);
+    }
+
+    public void performLogout(int type, Runnable onDone) {
         FileLog.e("performLogout", new Exception());
         if (type == 1) {
+            if (onDone != null) {
+                logoutDoneCallbacks.add(onDone);
+            }
+            if (logoutInProgress) {
+                return;
+            }
+            logoutInProgress = true;
+            logoutRequestToken = 0;
             GramWalletStorage.wipeForUser(ApplicationLoader.applicationContext, currentAccount, getUserConfig().getClientUserId());
             unregistedPush();
-            TLRPC.TL_auth_logOut req = new TLRPC.TL_auth_logOut();
-            getConnectionsManager().sendRequest(req, (response, error) -> {
-                getConnectionsManager().cleanup(false);
-                AndroidUtilities.runOnUIThread(() -> {
-                    if (response instanceof TLRPC.TL_auth_loggedOut) {
-                        if (((TLRPC.TL_auth_loggedOut) response).future_auth_token != null) {
-                            AuthTokensHelper.addLogOutToken((TLRPC.TL_auth_loggedOut) response);
-                        }
-                    }
-                });
-            });
-        } else {
-            getConnectionsManager().cleanup(type == 2);
+            getConnectionsManager().resumeNetworkMaybe();
+            sendServerLogoutRequest(0);
+            return;
         }
+        getConnectionsManager().cleanup(type == 2);
+        finishLocalLogout();
+    }
+
+    public void performLogoutImmediate(int type) {
+        FileLog.e("performLogoutImmediate", new Exception());
+        if (type != 1) {
+            performLogout(type);
+            return;
+        }
+        GramWalletStorage.wipeForUser(ApplicationLoader.applicationContext, currentAccount, getUserConfig().getClientUserId());
+        unregistedPush();
+        TLRPC.TL_auth_logOut req = new TLRPC.TL_auth_logOut();
+        getConnectionsManager().sendRequest(req, (response, error) -> {
+            getConnectionsManager().cleanup(false);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (response instanceof TLRPC.TL_auth_loggedOut) {
+                    if (((TLRPC.TL_auth_loggedOut) response).future_auth_token != null) {
+                        AuthTokensHelper.addLogOutToken((TLRPC.TL_auth_loggedOut) response);
+                    }
+                }
+            });
+        });
+        finishLocalLogout();
+    }
+
+    private void sendServerLogoutRequest(final int attempt) {
+        final boolean[] handled = new boolean[]{false};
+        final int[] tokenHolder = new int[]{0};
+        TLRPC.TL_auth_logOut req = new TLRPC.TL_auth_logOut();
+        tokenHolder[0] = getConnectionsManager().sendRequest(req, (response, error) -> {
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!logoutInProgress || handled[0]) {
+                    return;
+                }
+                handled[0] = true;
+                logoutRequestToken = 0;
+                boolean success = response instanceof TLRPC.TL_auth_loggedOut;
+                boolean alreadyLoggedOut = error != null && error.code == 401;
+                if (success) {
+                    if (((TLRPC.TL_auth_loggedOut) response).future_auth_token != null) {
+                        AuthTokensHelper.addLogOutToken((TLRPC.TL_auth_loggedOut) response);
+                    }
+                }
+                onServerLogoutAttemptResult(attempt, success || alreadyLoggedOut);
+            });
+        });
+        logoutRequestToken = tokenHolder[0];
+        AndroidUtilities.runOnUIThread(() -> {
+            if (logoutInProgress && !handled[0] && tokenHolder[0] != 0 && logoutRequestToken == tokenHolder[0]) {
+                handled[0] = true;
+                logoutRequestToken = 0;
+                getConnectionsManager().cancelRequest(tokenHolder[0], false);
+                onServerLogoutAttemptResult(attempt, false);
+            }
+        }, VELO_LOGOUT_ATTEMPT_TIMEOUT);
+    }
+
+    private void onServerLogoutAttemptResult(int attempt, boolean success) {
+        if (success) {
+            completeServerLogout(true);
+            return;
+        }
+        if (attempt + 1 < VELO_LOGOUT_MAX_ATTEMPTS) {
+            long delay = attempt == 0 ? 1000 : (attempt == 1 ? 2000 : 4000);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!logoutInProgress) {
+                    return;
+                }
+                getConnectionsManager().resumeNetworkMaybe();
+                sendServerLogoutRequest(attempt + 1);
+            }, delay);
+            return;
+        }
+        completeServerLogout(false);
+    }
+
+    private void completeServerLogout(boolean success) {
+        logoutInProgress = false;
+        logoutRequestToken = 0;
+        if (success) {
+            getConnectionsManager().cleanup(false);
+            finishLocalLogout();
+        } else {
+            FileLog.e("performLogout: Telegram did not confirm the logout; keeping the account");
+            try {
+                android.widget.Toast.makeText(ApplicationLoader.applicationContext, R.string.LogoutFailed, android.widget.Toast.LENGTH_LONG).show();
+            } catch (Throwable ignore) {
+            }
+        }
+        ArrayList<Runnable> callbacks = new ArrayList<>(logoutDoneCallbacks);
+        logoutDoneCallbacks.clear();
+        for (Runnable callback : callbacks) {
+            try {
+                callback.run();
+            } catch (Throwable t) {
+                FileLog.e(t);
+            }
+        }
+    }
+
+    private void finishLocalLogout() {
         getUserConfig().clearConfig();
         SharedPrefsHelper.cleanupAccount(currentAccount);
 

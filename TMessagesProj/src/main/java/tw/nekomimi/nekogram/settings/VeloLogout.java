@@ -7,6 +7,8 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.ui.LaunchActivity;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -28,9 +30,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * 2. confirm=true is required. Nothing is logged out implicitly.
  * 3. One logout at a time; nothing else is touched.
  * 4. Success is verified on the phone (config cleared, account gone
- *    from activeAccounts) before logged_out=true is reported. The
- *    server-side auth.logOut goes out asynchronously, so the result
- *    says server_logout_sent and never claims more than that.
+ *    from activeAccounts) before logged_out=true is reported, and
+ *    performLogout(1) waits for Telegram to confirm auth.logOut
+ *    (retrying transient failures) before clearing the local account.
  * 5. If another account was selected on the phone, that selection is
  *    kept (restored after the app's logout handling) so logging out
  *    one of many accounts does not move Danial's screen to another
@@ -97,15 +99,19 @@ public class VeloLogout {
 
             // Same call the app's Log Out button makes, on the UI
             // thread because the logout path posts notifications and
-            // touches the open screens.
+            // touches the open screens. performLogout(1) now waits for
+            // Telegram to confirm auth.logOut and retries on transient
+            // failures before clearing the local account.
+            final CountDownLatch logoutLatch = new CountDownLatch(1);
             final AtomicReference<Throwable> failure =
                     new AtomicReference<>();
             boolean done = VeloEngine.runOnUiAndWait(() -> {
                 try {
                     MessagesController.getInstance(slot)
-                            .performLogout(1);
+                            .performLogout(1, logoutLatch::countDown);
                 } catch (Throwable t) {
                     failure.set(t);
+                    logoutLatch.countDown();
                 }
             }, 30);
             if (!done) {
@@ -128,12 +134,42 @@ public class VeloLogout {
                 out.put("phone", phone);
                 return out;
             }
+            boolean serverConfirmed = true;
+            try {
+                serverConfirmed = logoutLatch.await(45, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                serverConfirmed = false;
+            }
+            if (!serverConfirmed) {
+                JSONObject out = error("timeout",
+                        "logout_account: Telegram did not confirm the "
+                                + "logout in time. The account was kept "
+                                + "on the phone so it can be logged out "
+                                + "again once the connection is back.");
+                out.put("account", slot);
+                out.put("phone", phone);
+                out.put("server_logout_confirmed", false);
+                return out;
+            }
 
             boolean cleared = !UserConfig.getInstance(slot)
                     .isClientActivated();
             boolean inactive =
                     !SharedConfig.activeAccounts.contains(slot);
             boolean verified = cleared && inactive;
+            if (!verified && !cleared) {
+                JSONObject out = error("server_logout_failed",
+                        "logout_account: Telegram did not confirm the "
+                                + "logout, so the account is still "
+                                + "logged in on this phone and nothing "
+                                + "was deleted locally. Retry when the "
+                                + "connection is back.");
+                out.put("account", slot);
+                out.put("phone", phone);
+                out.put("server_logout_confirmed", false);
+                return out;
+            }
             int loggedInAfter =
                     UserConfig.getActivatedAccountsCount();
             if (verified) {
@@ -202,6 +238,7 @@ public class VeloLogout {
             out.put("name", name);
             out.put("username", username);
             out.put("server_logout_sent", true);
+            out.put("server_logout_confirmed", true);
             out.put("logged_in_accounts_before", loggedInBefore);
             out.put("logged_in_accounts", loggedInAfter);
             out.put("account_slots_total", UserConfig.MAX_ACCOUNT_COUNT);

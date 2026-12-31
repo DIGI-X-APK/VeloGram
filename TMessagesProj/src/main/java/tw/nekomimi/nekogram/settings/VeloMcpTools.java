@@ -1100,9 +1100,9 @@ public class VeloMcpTools {
             case "login_cancel":
                 return 30;
             case "logout_account":
-                // velo41: UI-thread logout work + optional selection
-                // restore, no long Telegram round trip is awaited.
-                return 60;
+                // velo50: waits for Telegram to confirm auth.logOut
+                // (retried up to ~40 s) before local cleanup.
+                return 120;
             case "react":
             case "get_allowed_reactions":
             case "send_photo":
